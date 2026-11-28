@@ -7610,3 +7610,185 @@ Fuera del alcance del cierre:
 - nuevas adquisiciones;
 - ampliar el OCR;
 - más ajustes del clasificador.
+
+### MVP operativo nacional: panel, revisiones humanas y siguiente lote (offline)
+
+Commit `629135d`. Todo es offline: sin feed, inventarios, descargas ni
+POST. No se modificaron filtros comerciales, el clasificador, MPNE, el
+perfil de Licitaciones.info ni Eureka Regional.
+
+#### Herramientas
+
+Se ejecutan desde `backend`, con el mismo entorno que el resto de
+EN-01.
+
+| Comando | Qué hace |
+|---|---|
+| `eureka_nacional_panel.py [--now ISO]` | Consolida todas las corridas locales y escribe `.local/eureka-nacional-spike/panel/panel.html` y `panel.json` |
+| `eureka_nacional_reviews.py add <identidad> [--experience no_requirement\|requirement\|undetermined] [--commercial interesting\|not_interesting\|pending] [--note …] [--evidence …] [--document …] [--date AAAA-MM-DD] [--supersede]` | Registra una revisión humana |
+| `eureka_nacional_reviews.py list [<identidad>]` | Muestra el historial de revisiones |
+| `eureka_nacional_next_lot.py [--now ISO]` | Propone los siguientes lotes en `panel/next_lot.json`, sin ejecutar nada |
+
+#### Panel nacional
+
+- Una fila por identidad real: `CO1.NTC.…` en SECOP II y `secop1:…` en
+  SECOP I. Los otros portales se identifican por fuente y número de
+  contrato, nunca con el identificador de perfil.
+- Columnas:
+  - hallazgo visible;
+  - cierre y vigencia;
+  - departamento y entidad;
+  - objeto;
+  - categoría, prioridad y confianza comercial (perfil v3);
+  - presupuesto;
+  - estado formal del clasificador;
+  - revisión humana;
+  - estado documental;
+  - enlace al expediente SECOP.
+- Al hacer clic en una fila se ve:
+  - corridas y origen (descubrimiento autónomo o importación manual);
+  - si fue seleccionado o quedó en cola;
+  - análisis con declaraciones favorables e indicios (página y texto);
+  - advertencias, rectores e historial de revisiones;
+  - marca de control MPNE.
+- Grupos de hallazgo, en este orden:
+  1. favorable por revisión humana;
+  2. confirmado;
+  3. prioritario para revisión;
+  4. con incertidumbre;
+  5. sin análisis documental;
+  6. indicios de experiencia exigida;
+  7. experiencia exigida;
+  8. exigida por revisión humana.
+
+  La revisión humana se muestra aparte y nunca cambia el estado formal.
+- Estado documental: sin inventario, inventario incompleto, rector
+  pendiente, sin rector identificado, **bloqueado por tamaño** (con
+  enlace para revisión manual), analizado o analizado parcial.
+- Vistas:
+  - abiertos y con vigencia desconocida;
+  - histórico de cerrados o vencidos (no se borran);
+  - descartes comerciales (visibles aparte).
+- Búsqueda libre, filtros y orden por columna. HTML autocontenido, sin
+  recursos externos, con una política de contenido que bloquea
+  conexiones.
+- Las categorías de análisis antiguos sin capa de hallazgos se derivan
+  del estado formal y se marcan «derivado».
+
+#### Revisiones humanas
+
+- El registro `eureka_nacional_human_reviews.v1.json` sigue siendo la
+  fuente de verdad, con su forma v1. Se añaden los campos
+  `commercial_assessment`, `evidence`, `recorded_at`, `review_id`,
+  `supersedes` y `source`. Las revisiones anteriores reciben un
+  identificador estable `legacy:N` al primer registro.
+- Solo se agregan revisiones; nunca se editan. Una conclusión distinta
+  a una anterior exige `--supersede`, y la anterior queda en el
+  historial. Una repetición exacta se rechaza.
+- Se rechazan:
+  - identidades inválidas o que no figuran en las corridas locales;
+  - fechas inválidas;
+  - textos con referencias del proveedor o del perfil.
+- Siempre `system_verified: false`. No cambian el estado formal, la
+  categoría del hallazgo ni MPNE.
+
+#### Generador del siguiente lote
+
+- Se proponen procesos abiertos con al menos 6 horas antes del cierre.
+- Orden: día de cierre; interés comercial del titular; señales
+  favorables o inciertas antes que indicios; prioridad A antes que B;
+  bienes claros antes que mixtos.
+- Lotes separados, con identidades, límites, presupuesto y el mismo
+  hash que verifican los ejecutores existentes:
+
+| Tipo | Límites |
+|---|---|
+| Inventarios SECOP II | 8 procesos, 25 créditos, 300 s |
+| Inventarios SECOP I | 5 constancias, 1 crédito por constancia, 360 s |
+| Rectores SECOP II | 8 documentos, 10 MiB y 12 s cada uno, 0 créditos |
+| Colas SECOP I existentes | Las ya ligadas a un hash |
+
+- No se propone, y se registra el motivo:
+  - recibos ya válidos;
+  - intentos consumidos;
+  - documentos bloqueados por tamaño (se listan aparte para revisión
+    humana);
+  - procesos ya revisados por el titular o descartados comercialmente;
+  - experiencia exigida;
+  - cierre inminente;
+  - vigencia desconocida;
+  - fuentes no SECOP.
+- Generar un lote no hace peticiones ni crea directorios de corrida.
+  Solo escribe la propuesta.
+
+Preparación offline adicional:
+
+- Nueve corridas anteriores no tenían reevaluación de ventana. Se
+  crearon offline `window_reevaluation_60d.json` (perfil v3 sobre el
+  objeto; ninguna guardó descripciones). Archivos nuevos, sin
+  sobrescribir nada.
+- También se crearon colas de candidatos (`candidate_queue.json`) en
+  esas corridas, para que los SECOP I pendientes puedan proponerse.
+- Con eso, el panel encontró **118 candidatos abiertos de corridas
+  anteriores que no estaban en la cola de 71**, con cierres del 30-11
+  al 31-12.
+
+#### Demostración offline sobre datos reales (28-11, 15:48)
+
+Flujo: descubrimiento histórico → panel → hallazgos → revisión humana →
+panel actualizado → siguiente lote.
+
+1. Consolidación de 46 corridas en 2.025 identidades:
+   - 288 abiertas;
+   - 953 en el histórico;
+   - 784 descartes comerciales.
+
+   Entre las abiertas: 2 favorables por revisión humana, 44 inciertas,
+   231 sin análisis, 8 con indicios, 2 con experiencia exigida y 1
+   exigida por revisión humana.
+2. **Durania** (CO1.NTC.11292238) encabeza el panel como «Favorable —
+   revisión humana», con estado formal `not_resolved`, marca de
+   control MPNE y enlace a SECOP.
+3. Los **71 candidatos de la cola nacional** siguen visibles en la
+   vista de abiertos. Hay 81 hallazgos inciertos visibles.
+4. Se registró una revisión de prueba con el comando, sobre una copia
+   temporal del registro: CO1.NTC.11288464, «no interesante». El panel
+   la mostró y el generador dejó de proponer ese proceso
+   («descartado_comercialmente_por_el_titular»). El registro real no
+   cambió.
+5. Propuesta real: 14 lotes con 72 procesos, sin identidades repetidas
+   e idéntica al repetirla. Recomendados:
+   - SECOP I `00328aaf…` (en01-xgcp5mgp, 5 constancias, primer cierre
+     el 30-11 a las 07:15);
+   - SECOP II `2c08b7ce…` (en01-ifqy1v2y, 3 procesos, desde el 30-11 a
+     las 08:00).
+6. 6 rectores abiertos están bloqueados por tamaño y se muestran con su
+   enlace para revisión manual.
+7. Pruebas: 21 nuevas (deduplicación, sin identificador de perfil,
+   vencimientos, idempotencia, revisiones, presupuestos y exclusiones).
+   El JavaScript del panel se ejecutó en Node con un DOM simulado:
+   vistas, búsqueda, filtros y orden. Suite: 1085 aprobadas y 11
+   omitidas.
+
+#### Qué falta para dar por listo el MVP nacional
+
+1. **Datos frescos.** El panel es tan actual como el último
+   descubrimiento (27-11). Falta la corrida autorizada de 18 páginas y
+   una cadencia acordada, por ejemplo diaria en días hábiles.
+2. **Lotes por corrida de origen.** Los ejecutores aceptan una sola
+   corrida por lote, así que los candidatos urgentes quedan repartidos
+   en varios lotes pequeños (14 hoy). Hay dos salidas: ejecutar en orden
+   los lotes recomendados, o adaptar los ejecutores para aceptar varias
+   corridas. Lo segundo es un cambio acotado que requiere autorización.
+3. **Hallazgos antiguos.** Hay categorías derivadas o calculadas con
+   reglas anteriores a v4. Un recálculo offline de los análisis
+   guardados las actualizaría.
+4. **Vigencia desconocida.** 62 procesos abiertos no tienen fecha de
+   cierre. Se muestran pero no se proponen; requieren revisión manual
+   o un dato del proveedor.
+5. **Controles MPNE manuales.** Los cinco casos iniciales (El Plato, La
+   Capilla, Chivatá 21 y 22, Pore) no tienen identidad SECOP guardada y
+   no aparecen. Hace falta su identidad para incorporarlos.
+6. **Uso diario.** El panel se regenera por comando y las revisiones se
+   registran por comando; no hay edición desde el navegador. Para el
+   MVP basta.

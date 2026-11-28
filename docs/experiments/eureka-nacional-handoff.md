@@ -1643,3 +1643,33 @@ No hace falta el estudio previo.
      la cadencia.
   5. Decisión sobre rectores de más de 10 MiB.
 - Detalle en el [informe](eureka-nacional-experience-spike.md#cierre-del-refinamiento-reglas-generales-v4-y-flujo-nacional).
+
+### MVP operativo nacional (28-11)
+
+- `629135d`:
+  - panel nacional (`eureka_nacional_panel.py`, HTML autocontenido en
+    `.local/…/panel/`);
+  - comando de revisiones humanas (`eureka_nacional_reviews.py`),
+    solo de adición y con `--supersede`;
+  - generador del siguiente lote (`eureka_nacional_next_lot.py`), que
+    no ejecuta nada.
+- Demostración offline con datos reales:
+  - 46 corridas y 2.025 identidades; 288 abiertas, 953 en el
+    histórico y 784 descartes comerciales;
+  - Durania encabeza como favorable por revisión humana, con estado
+    formal `not_resolved`;
+  - la cola de 71 está completa;
+  - una revisión de prueba sobre una copia del registro actualiza el
+    panel y el lote;
+  - 14 lotes propuestos (72 procesos), idempotentes.
+- Se crearon offline reevaluaciones de ventana de 60 días y colas de
+  candidatos en 9 corridas anteriores. Aparecieron 118 candidatos
+  abiertos más.
+- Suite: 1085 pruebas aprobadas.
+- Falta:
+  - la corrida autorizada de 18 páginas y una cadencia;
+  - unificar lotes de varias corridas;
+  - recalcular los hallazgos antiguos con v4;
+  - 62 procesos con vigencia desconocida;
+  - las identidades de los cinco controles MPNE manuales.
+- Detalle en el [informe](eureka-nacional-experience-spike.md#mvp-operativo-nacional-panel-revisiones-humanas-y-siguiente-lote-offline).
