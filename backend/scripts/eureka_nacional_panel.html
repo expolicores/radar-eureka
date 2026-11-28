@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Eureka Nacional — panel</title>
+<style>
+body{font:13px system-ui,sans-serif;margin:16px;color:#1d2433}
+h1{font-size:18px;margin:0 0 4px} .meta{color:#5b6475;margin-bottom:10px}
+.tabs button{margin-right:6px;padding:5px 10px;border:1px solid #c7cdd8;background:#f4f6f9;cursor:pointer}
+.tabs button.on{background:#1d4ed8;color:#fff;border-color:#1d4ed8}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.filters input,.filters select{padding:4px}
+table{border-collapse:collapse;width:100%} th,td{border-bottom:1px solid #e3e7ee;padding:5px;vertical-align:top;text-align:left}
+th{cursor:pointer;background:#f4f6f9;position:sticky;top:0} tr.row:hover{background:#f8fafc}
+.badge{display:inline-block;padding:1px 6px;border-radius:9px;font-size:11px;white-space:nowrap}
+.g-human_favorable{background:#15803d;color:#fff}.g-confirmed{background:#16a34a;color:#fff}
+.g-priority_review{background:#bbf7d0}.g-uncertain{background:#fef3c7}.g-not_analyzed{background:#e5e7eb}
+.g-experience_indications{background:#fed7aa}.g-experience_required{background:#fecaca}.g-human_requirement{background:#b91c1c;color:#fff}
+.small{color:#5b6475;font-size:11px} .detail{background:#fafbfc;font-size:12px} .detail pre{white-space:pre-wrap;margin:2px 0}
+.count{margin-left:8px;color:#5b6475}
+</style></head><body>
+<h1>Eureka Nacional — candidatos sin experiencia exigida</h1>
+<div class="meta">Generado para __GENERATED__ · __RUNS__ corridas locales · perfil comercial __PROFILE__ · sin peticiones de red.
+El estado formal del clasificador, el hallazgo visible y la revisión humana se muestran por separado.</div>
+<div class="tabs" id="tabs"></div>
+<div class="filters">
+<input id="q" placeholder="Buscar entidad, objeto, identidad…" size="34">
+<select id="f-group"><option value="">Hallazgo visible: todos</option></select>
+<select id="f-dept"><option value="">Departamento: todos</option></select>
+<select id="f-cat"><option value="">Categoría: todas</option></select>
+<select id="f-prio"><option value="">Prioridad: todas</option><option>A</option><option>B</option></select>
+<select id="f-review"><option value="">Revisión: todas</option><option value="none">Sin revisar</option><option value="any">Revisadas</option><option value="interesting">Interesantes</option><option value="not_interesting">No interesantes</option><option value="pending">Pendientes</option></select>
+<select id="f-docs"><option value="">Documentos: todos</option></select>
+<select id="f-source"><option value="">Fuente: todas</option><option value="secop2">SECOP II</option><option value="secop1">SECOP I</option><option value="other">Otras</option></select>
+<span class="count" id="count"></span></div>
+<table><thead><tr>
+<th data-k="group">Hallazgo</th><th data-k="deadline_at">Cierre</th><th data-k="department">Departamento / entidad</th>
+<th data-k="object">Objeto</th><th data-k="category">Categoría</th><th data-k="amount">Presupuesto</th>
+<th data-k="formal">Estado formal</th><th data-k="human">Revisión humana</th><th data-k="docs">Documentos</th><th>Expediente</th>
+</tr></thead><tbody id="rows"></tbody></table>
+<script>
+const D = __DATA__;
+const R = D.records;
+let view = "open", sortKey = null, sortDir = 1;
+const views = {open: "Abiertos y vigencia desconocida", history: "Histórico (cerrados o vencidos)", excluded: "Descartes comerciales"};
+const tabs = document.getElementById("tabs");
+for (const [k, label] of Object.entries(views)) {
+  const b = document.createElement("button"); b.textContent = label + " (" + R.filter(r => r.view === k).length + ")";
+  b.onclick = () => { view = k; render(); }; b.dataset.v = k; tabs.appendChild(b);
+}
+function fill(id, values, labels) { const s = document.getElementById(id);
+  [...new Set(values)].filter(Boolean).sort().forEach(v => { const o = document.createElement("option"); o.value = v; o.textContent = labels ? (labels[v] || v) : v; s.appendChild(o); }); }
+fill("f-group", R.map(r => r.group), D.groups);
+fill("f-dept", R.map(r => r.department));
+fill("f-cat", R.map(r => r.commercial.category));
+fill("f-docs", R.map(r => r.documents_status));
+const money = v => v ? "$" + Number(v).toLocaleString("es-CO") : "—";
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function src(r) { return r.source === "secop2" || r.source === "secop1" ? r.source : "other"; }
+function value(r, k) {
+  return {group: D.groups[r.group], deadline_at: r.deadline_at || "9999", department: (r.department || "") + (r.entity_name || ""),
+    object: r.object, category: r.commercial.category, amount: Number(r.amount || 0), formal: r.analysis ? r.analysis.status : "",
+    human: (r.human.experience || "") + (r.human.commercial || ""), docs: r.documents_status}[k];
+}
+function matches(r) {
+  const q = document.getElementById("q").value.toLowerCase();
+  const g = document.getElementById("f-group").value, d = document.getElementById("f-dept").value;
+  const c = document.getElementById("f-cat").value, p = document.getElementById("f-prio").value;
+  const rv = document.getElementById("f-review").value, dc = document.getElementById("f-docs").value;
+  const s = document.getElementById("f-source").value;
+  if (r.view !== view) return false;
+  if (q && ![r.key, r.entity_name, r.object, r.department, r.municipality].join(" ").toLowerCase().includes(q)) return false;
+  if (g && r.group !== g) return false; if (d && r.department !== d) return false;
+  if (c && r.commercial.category !== c) return false; if (p && r.commercial.priority !== p) return false;
+  if (dc && r.documents_status !== dc) return false; if (s && src(r) !== s) return false;
+  if (rv === "none" && r.human.reviewed) return false; if (rv === "any" && !r.human.reviewed) return false;
+  if (["interesting","not_interesting","pending"].includes(rv) && r.human.commercial !== rv) return false;
+  return true;
+}
+function detail(r) {
+  const a = r.analysis, parts = [];
+  parts.push("<b>Identidad:</b> " + esc(r.key) + " · origen: " + (r.origin === "manual_import" ? "importación manual" : "descubrimiento autónomo") +
+    " · seleccionado: " + (r.selected ? "sí" : "no (cola)") + (r.mpne_control ? " · <b>control MPNE</b>" : ""));
+  parts.push("<b>Corridas:</b> " + esc(r.runs.map(x => x.run).join(", ")));
+  if (a) {
+    parts.push("<b>Análisis:</b> " + esc(a.file) + " · " + esc(a.status) + " (" + esc(a.reason) + ") · hallazgo " + esc(a.finding) + (a.finding_derived ? " (derivado)" : ""));
+    a.waivers.forEach(w => parts.push("<b>Declaración favorable</b> p." + esc(w.page) + ": <pre>" + esc(w.excerpt) + "</pre>"));
+    a.indications.forEach(i => parts.push("<b>Indicio</b> p." + esc(i.page) + " " + esc(i.document) + ": <pre>" + esc(i.excerpt) + "</pre>"));
+    if (a.warnings.length) parts.push("<b>Advertencias:</b> " + esc(a.warnings.join(", ")));
+  }
+  r.documents.filter(d => d.role === "primary" || d.role_hint === "primary").forEach(d =>
+    parts.push("<b>Rector:</b> " + esc(d.name) + " · " + (d.held ? "descargado" : d.size_blocked ? "bloqueado por tamaño" : "pendiente") + (d.displayed_size ? " · " + esc(d.displayed_size) : "")));
+  r.human_reviews.forEach(h => parts.push("<b>Revisión " + esc(h.recorded_on) + "</b> (" + esc(h.reviewer) + "): " +
+    esc(D.human_experience[h.observation] || h.observation || "—") + " · " + esc(D.human_commercial[h.commercial_assessment] || "—") + "<pre>" + esc(h.note || "") + "</pre>"));
+  return parts.join("<br>");
+}
+function render() {
+  [...tabs.children].forEach(b => b.classList.toggle("on", b.dataset.v === view));
+  let rows = R.filter(matches);
+  if (sortKey) rows = rows.slice().sort((x, y) => (value(x, sortKey) > value(y, sortKey) ? 1 : value(x, sortKey) < value(y, sortKey) ? -1 : 0) * sortDir);
+  document.getElementById("count").textContent = rows.length + " procesos";
+  const body = document.getElementById("rows"); body.innerHTML = "";
+  for (const r of rows.slice(0, 1500)) {
+    const tr = document.createElement("tr"); tr.className = "row";
+    const human = [r.human.experience ? D.human_experience[r.human.experience] : "", r.human.commercial ? D.human_commercial[r.human.commercial] : ""].filter(Boolean).join(" · ") || "—";
+    tr.innerHTML = "<td><span class='badge g-" + r.group + "'>" + esc(D.groups[r.group]) + "</span></td>" +
+      "<td>" + esc((r.deadline_at || "sin fecha").slice(0, 16).replace("T", " ")) + "<div class='small'>" + esc(r.validity) + "</div></td>" +
+      "<td>" + esc(r.department) + "<div class='small'>" + esc(r.entity_name) + "</div></td>" +
+      "<td>" + esc((r.object || "").slice(0, 160)) + "</td>" +
+      "<td>" + esc(r.commercial.category || r.commercial.exclusion) + "<div class='small'>" + esc(r.commercial.priority || "") + " " + esc(r.commercial.confidence || "") + "</div></td>" +
+      "<td>" + money(r.amount) + "</td>" +
+      "<td>" + esc(r.analysis ? r.analysis.status : "sin análisis") + "</td>" +
+      "<td>" + esc(human) + "</td>" +
+      "<td>" + esc(r.documents_status) + "</td>" +
+      "<td>" + (r.url ? "<a href='" + esc(r.url) + "' target='_blank' rel='noopener noreferrer'>SECOP</a>" : "—") + "</td>";
+    const dt = document.createElement("tr"); dt.style.display = "none";
+    dt.innerHTML = "<td colspan='10' class='detail'>" + detail(r) + "</td>";
+    tr.onclick = e => { if (e.target.tagName !== "A") dt.style.display = dt.style.display === "none" ? "" : "none"; };
+    body.appendChild(tr); body.appendChild(dt);
+  }
+}
+document.querySelectorAll("th[data-k]").forEach(th => th.onclick = () => { sortDir = sortKey === th.dataset.k ? -sortDir : 1; sortKey = th.dataset.k; render(); });
+document.querySelectorAll(".filters input,.filters select").forEach(e => e.oninput = render);
+render();
+</script></body></html>

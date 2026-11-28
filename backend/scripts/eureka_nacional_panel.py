@@ -1,0 +1,486 @@
+"""EN-01 national panel: offline consolidation of every stored run by real SECOP identity.
+
+Reads only local artifacts under ``.local/eureka-nacional-spike`` (discovery, inventory,
+acquisition and analysis runs) plus the human review registry. No network, no IA, no rule
+changes: the classifier's formal status, the visible finding and the human review are shown
+side by side and never merged. Writes ``panel/panel.json`` and a self-contained
+``panel/panel.html`` (search, filters and sorting in the browser, no external resources).
+
+Nothing is dropped: closed or expired processes go to the history view, commercially
+excluded ones to their own view, and every uncertain finding stays visible.
+"""
+
+import argparse
+import hashlib
+import html
+import json
+import os
+import re
+from datetime import datetime
+from pathlib import Path
+
+from eureka_nacional_commercial import assess_commercial, load_commercial_profile
+from eureka_nacional_findings import load_human_reviews
+from licitaciones_freshness import BOGOTA
+
+PANEL_DIR = "panel"
+MIB = 1024 * 1024
+DOCUMENT_LIMIT = 10 * MIB
+SECOP1_PUBLIC = "https://www.contratos.gov.co/consultas/detalleProceso.do?numConstancia="
+SECOP2_IDENTITY = re.compile(r"^CO1\.NTC\.\d+$")
+SECOP1_IDENTITY = re.compile(r"^secop1:(\d{2}-\d{1,2}-\d{4,12})$")
+EXPERIENCE_CONCLUSIONS = {
+    "no_experience_requirement_found": "Sin exigencia de experiencia (revisión humana)",
+    "experience_requirement_found": "Exige experiencia (revisión humana)",
+    "undetermined": "Sin determinar (revisión humana)",
+}
+COMMERCIAL_ASSESSMENTS = {
+    "interesting": "Interesante",
+    "not_interesting": "No interesante",
+    "pending": "Pendiente",
+}
+# Visible group: human review first (it never changes the formal status), then the finding.
+GROUPS = {
+    "human_favorable": (0, "Favorable — revisión humana"),
+    "confirmed": (1, "Hallazgo confirmado"),
+    "priority_review": (2, "Prioritario para revisión"),
+    "uncertain": (3, "Con incertidumbre"),
+    "not_analyzed": (4, "Sin análisis documental"),
+    "experience_indications": (5, "Indicios de experiencia exigida"),
+    "experience_required": (6, "Experiencia exigida"),
+    "human_requirement": (7, "Exige experiencia — revisión humana"),
+}
+
+
+def read_json(path, default=None):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def identity_key(process):
+    """Real SECOP identity; other portals keyed by source and contract id (no profile id)."""
+    identity = str(process.get("source_identity") or "")
+    if SECOP2_IDENTITY.match(identity) or SECOP1_IDENTITY.match(identity):
+        return identity
+    source = process.get("source") or "otro"
+    contract = process.get("id_contrato") or process.get("codigo_proceso") or ""
+    if contract:
+        return f"{source}:{contract}"
+    digest = hashlib.sha256(identity.encode()).hexdigest()[:12]
+    return f"{source}:sin_id:{digest}"
+
+
+def public_url(key, process):
+    if SECOP2_IDENTITY.match(key):
+        url = process.get("source_url")
+        if url and "noticeUID=" in url:
+            return url
+        return f"https://community.secop.gov.co/Public/Tendering/OpportunityDetail/Index?noticeUID={key}"
+    if match := SECOP1_IDENTITY.match(key):
+        return SECOP1_PUBLIC + match[1]
+    return None
+
+
+def review_keys(key):
+    """Identifiers under which a human review may be registered for this process."""
+    keys = {key}
+    if match := SECOP1_IDENTITY.match(key):
+        keys.add(match[1])
+    return keys
+
+
+def parse_deadline(value):
+    if not value:
+        return None
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=BOGOTA)
+
+
+def run_dirs(root):
+    runs = [p for p in root.iterdir() if p.is_dir() and p.name.startswith("en01-")]
+    # Oldest first: later runs refine descriptive fields of the same identity.
+    return sorted(runs, key=lambda p: (p.stat().st_mtime, p.name))
+
+
+def _results(data):
+    if isinstance(data, dict):
+        return data.get("results", [])
+    return data if isinstance(data, list) else []
+
+
+def derived_category(result):
+    status, review = result.get("status"), result.get("review_category")
+    if status == "no_experience_required":
+        return "confirmed"
+    if status == "experience_required":
+        return "experience_required"
+    if review == "explicit_favorable":
+        return "priority_review"
+    if review == "explicit_requirement":
+        return "experience_indications"
+    return "uncertain"
+
+
+def consolidate(root, *, now=None, reviews=None, profile=None):
+    """One record per identity across every stored run. Pure: reads files only."""
+    now = now or datetime.now(BOGOTA)
+    profile = profile or load_commercial_profile()
+    reviews = load_human_reviews() if reviews is None else reviews
+    runs = run_dirs(root)
+    records, ref_to_key, warnings = {}, {}, []
+
+    # 1. Processes (discovery, inventory batches, recoveries, targeted plans).
+    for run in runs:
+        data = read_json(run / "processes.json")
+        if data is None:
+            continue
+        processes = data.get("processes", []) if isinstance(data, dict) else data
+        scope = (data.get("scope") if isinstance(data, dict) else None) or "discovery"
+        for process in processes:
+            if not isinstance(process, dict) or not process.get("process_reference"):
+                continue
+            key = identity_key(process)
+            ref_to_key[process["process_reference"]] = key
+            record = records.setdefault(
+                key,
+                {
+                    "key": key,
+                    "source": process.get("source"),
+                    "runs": [],
+                    "selected": False,
+                    "origin": "autonomous",
+                    "inventory_capable": False,
+                },
+            )
+            record["runs"].append({"run": run.name, "scope": scope})
+            record["selected"] |= bool(process.get("sampled"))
+            if "manual" in run.name:
+                record["origin"] = "manual_import"
+            record["inventory_capable"] |= bool(process.get("inventory_capable"))
+            for field in (
+                "entity_name",
+                "department",
+                "municipality",
+                "object",
+                "amount",
+                "modality",
+                "published_at",
+                "deadline_at",
+                "provider_status",
+                "codigo_proceso",
+                "unspsc",
+                "source_url",
+            ):
+                if process.get(field) not in (None, "", []):
+                    record[field] = process[field]
+
+    # 2. Inventories and per-document state.
+    receipts = {}
+    for run in runs:
+        for key_ext, receipt in (read_json(run / "download_receipts.json", {}) or {}).items():
+            receipts.setdefault(key_ext, receipt)
+    attempts = {}
+    for path in sorted(root.glob("en01-*/targeted_attempts*/*.json")) + sorted(
+        root.glob("en01-*/secop1_attempts/*.json")
+    ):
+        record = read_json(path, {}) or {}
+        if record.get("document_id"):
+            attempts.setdefault(str(record["document_id"]), []).append(
+                {
+                    "run": path.parents[1].name,
+                    "outcome": record.get("outcome"),
+                    "reason": record.get("reason") or record.get("error_code"),
+                    "declared_bytes": record.get("declared_bytes"),
+                }
+            )
+    for run in runs:
+        for case in _results(read_json(run / "documents.json", [])):
+            key = ref_to_key.get(case.get("process_reference"))
+            if key is None or key not in records:
+                continue
+            record = records[key]
+            documents = case.get("documents") or []
+            if not documents:
+                continue
+            complete = case.get("inventory_complete", True) is not False
+            if complete or record.get("inventory") != "complete":
+                record["inventory"] = "complete" if complete else "incomplete"
+            held = record.setdefault("documents", {})
+            for doc in documents:
+                document_id = str(doc.get("document_id"))
+                entry = held.setdefault(
+                    document_id,
+                    {
+                        "document_id": document_id,
+                        "name": doc.get("name"),
+                        "role": doc.get("role"),
+                        "role_hint": doc.get("role_hint"),
+                        "extension": doc.get("extension"),
+                        "displayed_size": doc.get("displayed_size"),
+                        "displayed_size_bytes": doc.get("displayed_size_bytes"),
+                        "events": [],
+                    },
+                )
+                if doc.get("status") and doc.get("status") not in {"not_selected"}:
+                    entry["events"].append(
+                        {
+                            "run": run.name,
+                            "status": doc.get("status"),
+                            "error": doc.get("error_code"),
+                        }
+                    )
+                diagnostics = doc.get("download_diagnostics") or {}
+                declared = (diagnostics.get("edge") or {}).get("declared_bytes")
+                if declared:
+                    entry["declared_bytes"] = declared
+
+    # 3. Analyses (latest file wins; every file kept as history).
+    analysis_files = []
+    for run in runs:
+        for path in [run / "experience_requirements.json", *run.glob("validation_results*.json")]:
+            if path.is_file():
+                analysis_files.append(path)
+    analysis_files.sort(key=lambda p: (p.stat().st_mtime, str(p)))
+    for path in analysis_files:
+        for result in _results(read_json(path)):
+            if not isinstance(result, dict):
+                continue
+            key = ref_to_key.get(result.get("process_reference"))
+            if key is None and result.get("constancia"):
+                key = f"secop1:{result['constancia']}"
+            if key is None and result.get("source_identity"):
+                key = result["source_identity"]
+            if key not in records:
+                continue
+            finding = result.get("finding") or {}
+            records[key]["analysis"] = {
+                "file": f"{path.parent.name}/{path.name}",
+                "status": result.get("status"),
+                "reason": result.get("reason"),
+                "review_category": result.get("review_category"),
+                "method": result.get("classification_method"),
+                "finding": finding.get("category") or derived_category(result),
+                "finding_derived": not finding,
+                "finding_basis": finding.get("basis"),
+                "warnings": finding.get("warnings", []),
+                "indications": [
+                    {
+                        "page": i.get("page"),
+                        "document": i.get("document"),
+                        "excerpt": str(i.get("excerpt", ""))[:300],
+                    }
+                    for i in (finding.get("requirement_indications") or [])[:3]
+                ],
+                "waivers": [
+                    {
+                        "page": e.get("page"),
+                        "document": e.get("document"),
+                        "excerpt": " ".join(str(e.get("excerpt", "")).split())[:300],
+                    }
+                    for e in (result.get("evidence") or [])
+                    if e.get("assertion_type") == "NEG_CONCLUSIVA"
+                ][:3],
+            }
+            records[key].setdefault("analysis_history", []).append(
+                {"file": f"{path.parent.name}/{path.name}", "status": result.get("status")}
+            )
+
+    # 4. Derived fields.
+    for key, record in records.items():
+        commercial = assess_commercial(
+            profile, record.get("object", ""), "", record.get("unspsc") or []
+        )
+        record["commercial"] = {
+            "category": commercial["primary_category"],
+            "priority": commercial["commercial_priority"],
+            "confidence": commercial["commercial_confidence"],
+            "exclusion": commercial["commercial_exclusion"],
+            "profile": profile.version,
+        }
+        deadline = parse_deadline(record.get("deadline_at"))
+        record["validity"] = (
+            "unknown" if deadline is None else "open" if deadline > now else "closed"
+        )
+        record["url"] = public_url(key, record)
+        record["documents_status"] = documents_status(record, receipts, attempts)
+        own = [r for r in reviews if review_keys(key) & set(map(str, r.get("identifiers", [])))]
+        record["human_reviews"] = own
+        record["human"] = latest_human(own)
+        record["group"] = visible_group(record)
+        record["view"] = (
+            "history"
+            if record["validity"] == "closed"
+            else "excluded"
+            if record["commercial"]["exclusion"] and not own and "analysis" not in record
+            else "open"
+        )
+        record["mpne_control"] = any(r.get("mpne_observation") for r in own)
+        record["documents"] = sorted(
+            (record.get("documents") or {}).values(), key=lambda d: d["document_id"]
+        )
+        record.pop("source_url", None)
+    return {
+        "generated_for": now.isoformat(timespec="minutes"),
+        "network_requests": 0,
+        "runs": len(runs),
+        "commercial_profile": profile.version,
+        "warnings": warnings,
+        "records": sorted(records.values(), key=order_key),
+    }
+
+
+def governing(documents):
+    docs = list(documents.values())
+    return [d for d in docs if d.get("role") == "primary" or d.get("role_hint") == "primary"]
+
+
+def documents_status(record, receipts, attempts):
+    """Inventory / governing-document state shown in the panel."""
+    documents = record.get("documents") or {}
+    if not documents:
+        return "sin_inventario"
+    rectors = governing(documents)
+    analysis = record.get("analysis")
+    held = [
+        d
+        for d in rectors
+        if f"{d['document_id']}:{d.get('extension') or 'pdf'}" in receipts
+        or any(a["outcome"] == "stored" for a in attempts.get(d["document_id"], []))
+    ]
+    blocked = [
+        d
+        for d in rectors
+        if d not in held
+        and (
+            (d.get("displayed_size_bytes") or 0) > DOCUMENT_LIMIT
+            or (d.get("declared_bytes") or 0) > DOCUMENT_LIMIT
+            or any(
+                (a.get("reason") or "").endswith("size_limit")
+                for a in attempts.get(d["document_id"], [])
+            )
+            or any((e.get("error") or "").endswith("size_limit") for e in d.get("events", []))
+        )
+    ]
+    if record.get("inventory") == "incomplete":
+        state = "inventario_incompleto"
+    elif held and analysis:
+        state = "analizado"
+    elif blocked and not held:
+        state = "bloqueado_por_tamano"
+    elif analysis:
+        state = "analizado_parcial"
+    elif not rectors:
+        state = "sin_rector_identificado"
+    else:
+        state = "rector_pendiente"
+    for d in rectors:
+        d["held"] = d in held
+        d["size_blocked"] = d in blocked
+        d["attempts"] = attempts.get(d["document_id"], [])
+    return state
+
+
+def latest_human(reviews):
+    """Latest active conclusion per aspect; superseded entries stay in the history."""
+    superseded = {s for r in reviews for s in r.get("supersedes", [])}
+    active = [r for r in reviews if r.get("review_id") not in superseded]
+    active.sort(key=lambda r: (r.get("recorded_on") or "", r.get("recorded_at") or ""))
+    experience = next(
+        (r.get("observation") for r in reversed(active) if r.get("observation")), None
+    )
+    commercial = next(
+        (
+            r.get("commercial_assessment")
+            for r in reversed(active)
+            if r.get("commercial_assessment")
+        ),
+        None,
+    )
+    return {
+        "experience": experience,
+        "commercial": commercial,
+        "reviewed": bool(reviews),
+        "count": len(reviews),
+    }
+
+
+def visible_group(record):
+    human = record["human"]["experience"]
+    if human == "no_experience_requirement_found":
+        return "human_favorable"
+    if human == "experience_requirement_found":
+        return "human_requirement"
+    analysis = record.get("analysis")
+    return analysis["finding"] if analysis else "not_analyzed"
+
+
+def order_key(record):
+    deadline = record.get("deadline_at") or "9999"
+    validity = {"open": 0, "unknown": 1, "closed": 2}[record["validity"]]
+    priority = {"A": 0, "B": 1}.get(record["commercial"]["priority"], 2)
+    return (validity, GROUPS[record["group"]][0], deadline, priority, record["key"])
+
+
+# ---------------------------------------------------------------- output
+
+
+def write_panel(root, panel):
+    target = root / PANEL_DIR
+    target.mkdir(exist_ok=True)
+    data = json.dumps(panel, ensure_ascii=False, indent=1)
+    for name, content in (("panel.json", data), ("panel.html", render_html(panel))):
+        temp = target / f".{name}.tmp"
+        temp.write_text(content, encoding="utf-8")
+        os.replace(temp, target / name)
+    return target
+
+
+def render_html(panel):
+    payload = json.dumps(
+        {
+            "records": panel["records"],
+            "groups": {k: v[1] for k, v in GROUPS.items()},
+            "human_experience": EXPERIENCE_CONCLUSIONS,
+            "human_commercial": COMMERCIAL_ASSESSMENTS,
+        },
+        ensure_ascii=False,
+    ).replace("</", "<\\/")
+    return (
+        HTML_TEMPLATE_FILE.read_text(encoding="utf-8")
+        .replace("__GENERATED__", html.escape(panel["generated_for"]))
+        .replace("__RUNS__", str(panel["runs"]))
+        .replace("__PROFILE__", html.escape(panel["commercial_profile"]))
+        .replace("__DATA__", payload)
+    )
+
+
+HTML_TEMPLATE_FILE = Path(__file__).with_name("eureka_nacional_panel.html")
+
+
+def main(argv=None):
+    import eureka_nacional_en01 as runner
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--now", help="Reloj de referencia ISO (por defecto, ahora en Bogotá).")
+    args = parser.parse_args(argv)
+    now = parse_deadline(args.now) if args.now else None
+    panel = consolidate(runner.OUTPUT_ROOT, now=now)
+    target = write_panel(runner.OUTPUT_ROOT, panel)
+    views = {}
+    for record in panel["records"]:
+        views[record["view"]] = views.get(record["view"], 0) + 1
+    print(
+        json.dumps(
+            {"panel": str(target / "panel.html"), "records": len(panel["records"]), "views": views}
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

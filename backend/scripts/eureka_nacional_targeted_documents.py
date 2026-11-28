@@ -113,9 +113,8 @@ def prior_attempts(root, document_id, *, exclude=None):
     return found
 
 
-def build_plan(
-    source, target, document_ids, expected_sha256, *, stage3=None, max_bytes_by_document=None
-):
+def preview_plan(source, document_ids, *, stage3=None, max_bytes_by_document=None):
+    """Items and digest of a targeted lot, validated offline without writing anything."""
     limits = dict(max_bytes_by_document or {})
     unknown = set(limits) - {str(d) for d in document_ids}
     if unknown:
@@ -169,7 +168,15 @@ def build_plan(
                 "current_role": document_role(doc["name"]),
             }
         )
-    digest = batch_digest(digest_row(i) for i in items)
+    return items, batch_digest(digest_row(i) for i in items), processes, inventories, completeness
+
+
+def build_plan(
+    source, target, document_ids, expected_sha256, *, stage3=None, max_bytes_by_document=None
+):
+    items, digest, processes, inventories, completeness = preview_plan(
+        source, document_ids, stage3=stage3, max_bytes_by_document=max_bytes_by_document
+    )
     if digest != expected_sha256:
         raise ValueError("El lote no coincide con el hash aprobado.")
     target.mkdir(exist_ok=False)
