@@ -65,12 +65,27 @@ def _inventories(run, stage3=None):
     return found
 
 
+def inventory_error_references(run):
+    """Processes whose inventory reported row errors (a discarded row may be an addendum)."""
+    errors = read_json(run / "errors.json", []) or []
+    return {
+        e["process_reference"]
+        for e in errors
+        if isinstance(e, dict) and e.get("stage") == "inventory" and e.get("process_reference")
+    }
+
+
 def _inventory_complete(run, stage3=None):
-    """Completeness recorded with each inventory; absent means complete (older runs)."""
+    """Completeness recorded with each inventory; absent means complete (older runs), unless
+    the run recorded inventory errors for the process."""
     found = {}
-    for path in filter(None, (stage3 and stage3 / "documents.json", run / "documents.json")):
-        for case in read_json(path, []):
-            found.setdefault(case["process_reference"], case.get("inventory_complete", True))
+    for source in filter(None, (stage3, run)):
+        flagged = inventory_error_references(source)
+        for case in read_json(source / "documents.json", []):
+            complete = (
+                case.get("inventory_complete", True) and case["process_reference"] not in flagged
+            )
+            found.setdefault(case["process_reference"], complete)
     return found
 
 

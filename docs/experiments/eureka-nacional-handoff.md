@@ -1742,3 +1742,21 @@ No hace falta el estudio previo.
   - SECOP I `c961b75a1150c67bd8f1aa51b6e29a65fd18b80c3f64563a49de65d49222fe62`
     (4 invitaciones).
 - Suite: 1111 pruebas aprobadas.
+
+### Invitaciones nacionales (28-11, noche)
+
+- SECOP II `7e36ba06…`: 7 de 7 invitaciones.
+- SECOP I `c961b75a…`: 4 POST y 4 PDF, con inicio de sesión y
+  confirmación del titular y cierre seguro.
+- Sin renuncias explícitas. 7 de 11 exigen contratos anteriores.
+  Inciertos para revisión:
+  - Los Patios, conmemoración (CO1.NTC.11285602): sin cláusula en las
+    páginas leídas; depende de un anexo;
+  - Molagavita (26-13-14853082): 12 de 57 páginas leídas por OCR.
+- Preparados, sin ejecutar:
+  - anexos de Los Patios `7c99a5a9785bc2265700757b524fa096bcd53cd4824b02579c5ca9bf7b5189cb`;
+  - Carurú: plan `c33dd58f9a209dae2ae1780baa011456a455f49cc2b486f3a272dcdb297bbdd5`
+    y cola SECOP I `c8e918b62a58d6ca743712c794b64c6e00c4ee6283f9081751292a8a6b8f094d`.
+- Corrección: las filas con error de inventario hacen que el
+  inventario se trate como incompleto, sin bloquear un rector válido.
+- Suite: 1113 pruebas aprobadas.

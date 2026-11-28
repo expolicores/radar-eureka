@@ -1568,3 +1568,59 @@ def test_queue_recovery_cli_requires_source_and_approved_hash(argv):
         en01.main(argv)
 
     assert exit_info.value.code == 2
+
+
+# ---------------------------------------------------------------- defective inventory rows
+
+
+def test_recovery_marks_an_inventory_with_row_errors_as_incomplete(tmp_path):
+    import eureka_nacional_targeted_documents as targeted
+
+    source, output = persisted_run(tmp_path)
+
+    def paged(payload):
+        body = inventory_for(payload)
+        if payload["idContrato"] == 1:
+            body["cantidad"] = 9  # an unread row: the inventory stays open
+        return body
+
+    flow.recover_secop1_inventories(
+        BoundedClient(2, paged), source, output, SELECTED[:2], is_fatal=en01.is_recovery_fatal
+    )
+
+    cases = {c["process_reference"]: c for c in report(output, "documents.json")}
+    assert cases["licitaciones_info:1:1"]["inventory_complete"] is False
+    assert cases["licitaciones_info:1:2"]["inventory_complete"] is True
+    completeness = targeted._inventory_complete(output)
+    assert completeness["licitaciones_info:1:1"] is False
+
+
+def test_older_runs_with_inventory_errors_are_read_as_incomplete(tmp_path):
+    import eureka_nacional_targeted_documents as targeted
+
+    run = tmp_path / "en01-secop1inv_old"
+    run.mkdir()
+    (run / "documents.json").write_text(
+        json.dumps(
+            [
+                {"process_reference": "r1", "documents": [{}]},
+                {"process_reference": "r2", "documents": [{}]},
+            ]
+        ),
+        "utf-8",
+    )
+    (run / "errors.json").write_text(
+        json.dumps(
+            [
+                {
+                    "process_reference": "r1",
+                    "stage": "inventory",
+                    "row": 1,
+                    "code": "invalid_relative_path",
+                }
+            ]
+        ),
+        "utf-8",
+    )
+
+    assert targeted._inventory_complete(run) == {"r1": False, "r2": True}

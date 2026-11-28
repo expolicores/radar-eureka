@@ -8083,3 +8083,99 @@ Ningún inventario completo permite concluir ausencia de experiencia;
 eso exige leer los rectores.
 
 Suite: 1111 pruebas aprobadas y 11 omitidas.
+
+### Invitaciones nacionales: SECOP II 7e36ba06 y SECOP I c961b75a
+
+Controles antes de cada lote:
+
+- rama nacional, hash e identidades exactas;
+- sin recibos ni intentos previos;
+- sin marcador;
+- una sola pestaña, en Contratos;
+- preflight válido, `only_configured` y `profile_count: 1`.
+
+Lotes:
+
+- **SECOP II** (`en01-target_inv_abu8_p7u`): 7 de 7 invitaciones
+  guardadas.
+  - Tamaño igual al declarado y SHA-256 registrado.
+  - Todas por Edge tras un 403 directo, en 5 a 8 s cada una.
+  - Sin reintentos ni marcador.
+- **SECOP I** (`en01-secop1inv_xgcp5mgp_q1`): inicio de sesión manual,
+  preflight del trabajador listo y confirmación humana del hash.
+  - 4 POST y 4 PDF, con firma y fin de PDF, en 0,5 a 1,2 s cada uno.
+  - Cierre seguro y marcador liberado.
+
+#### Resultados (reglas vigentes, offline)
+
+No se encontró ninguna declaración explícita de que no se exige
+experiencia.
+
+| Prioridad de revisión | Proceso | Cierre | Cláusula y página | Estado formal | Hallazgo | Revisión humana |
+|---|---|---|---|---|---|---|
+| 1 | CO1.NTC.11285602 Los Patios, conmemoración | 30-11 09:00 | Ninguna cláusula de experiencia en las 9 de 11 páginas leídas por OCR (faltan las pp. 3 y 5). Hay un «Anexo 01 requisitos habilitantes» sin descargar | `not_resolved` | Con incertidumbre | **Sí**: el mejor candidato de la tanda. Depende del anexo y de las dos páginas pendientes |
+| 2 | 26-13-14853082 Molagavita | 01-12 17:00 | Invitación escaneada de 57 páginas, 12 leídas por OCR. La p. 10 menciona un «Formato de Experiencia» | `not_resolved` | Con incertidumbre | Sí, con lectura completa. Probable exigencia, sin confirmar |
+| 3 | CO1.NTC.11285403 Zaragoza | 30-11 08:15 | Sección habilitante (p. 4) con «contratos ejecutados, experiencia»; p. 5, reglas de las certificaciones de experiencia | `not_resolved` | Indicios | Opcional |
+| 4 | CO1.NTC.11286039 Pauna | 30-11 18:00 | p. 8: «4.2 Condiciones de experiencia» y «Verificación experiencia: habilitante»; p. 21, formulario de experiencia específica | `not_resolved` | Indicios fuertes | No prioritaria |
+| 5 | CO1.NTC.11284522 Los Patios, papelería y cómputo | 30-11 10:00 | p. 5 (OCR): «requisitos habilitantes de capacidad jurídica y … experiencia». Hay un anexo «5 – Requisitos habilitantes» | `not_resolved` | Indicios | Depende del anexo |
+| 6 | CO1.NTC.11285010 Cómbita | 30-11 08:30 | p. 15: «El oferente deberá acreditar la experiencia a través de … un (01) contrato … de equipos de cómputo … igual o superior al presupuesto oficial» | `not_resolved` | Indicios (exigencia explícita) | No; baja prioridad |
+| 7 | CO1.NTC.11284897 Cartagena | 30-11 16:00 | p. 17: «El proponente deberá acreditar experiencia en contratos similares…», como máximo dos contratos de tóner | `not_resolved` | Indicios (exigencia explícita) | No |
+| 8 | CO1.NTC.11285720 Dosquebradas | 30-11 17:30 | p. 5: «para acreditar la experiencia como requisito habilitante, debe presentar como máximo tres (03) certificados … igual o superior al 100 %» | `not_resolved` | Indicios | No |
+| 9 | 26-13-14853211 Coyaima | 30-11 07:15 | p. 19: «Dos (2) contratos ejecutados y liquidados … igual o superior al 100 % del presupuesto» | `not_resolved` | Indicios (exigencia explícita) | No |
+| 10 | 26-13-14853189 Tumaco | 30-11 10:00 | p. 16: «deberá presentar mínimo un (01) contrato liquidado … no menor del 100 % del presupuesto» | `not_resolved` | Indicios (exigencia explícita) | No |
+| 11 | 26-13-14853125 Acandí | 31-12 17:00 | p. 15: «mínimo un (1) contrato, máximo tres (3) … igual o superior al 50 % del presupuesto» | `not_resolved` | Indicios | No |
+
+- Todos quedan `not_resolved` en lo formal porque los estudios previos
+  y anexos siguen sin descargar. El panel los muestra por separado y
+  ningún proceso se oculta.
+- Siete de los once tienen una exigencia clara de contratos
+  anteriores. No se les dedicarán más descargas automáticamente.
+
+#### Los Patios: anexos de requisitos habilitantes (preparado, no ejecutado)
+
+- Plan SECOP II
+  `7c99a5a9785bc2265700757b524fa096bcd53cd4824b02579c5ca9bf7b5189cb`
+  (fuente `en01-inv_abu8_p7u`):
+  - 897986701, «3-Anexo 01 requisitos habilitantes – víctima»
+    (CO1.NTC.11285602);
+  - 897836509, «5 – Requisitos habilitantes MC-SS-88-2026»
+    (CO1.NTC.11284522).
+- 10 MiB y 12 s por documento. Sin intentos previos.
+- La remisión de la invitación al anexo es probable, por el título del
+  anexo, pero no está confirmada en el texto leído.
+
+#### Carurú: diagnóstico y corrección
+
+Diagnóstico:
+
+- El inventario tenía 10 filas. La fila 1 trajo una ruta que no pasa
+  la validación (`invalid_relative_path`, registrada en
+  `en01-secop1inv_xgcp5mgp_q1/errors.json`) y se descartó.
+- Las otras 9 filas son válidas, incluida la invitación (1,98 MB).
+- El flujo excluyó el proceso completo por precaución, porque la fila
+  descartada podría ser una adenda.
+- Además, `documents.json` no marcaba el inventario como incompleto.
+
+Corrección (offline, probada):
+
+- Un proceso con errores de inventario en `errors.json` se lee como
+  **inventario incompleto**, en el planificador dirigido y en el panel.
+- Las recuperaciones SECOP I futuras escriben `inventory_complete:
+  false` cuando hay filas con error.
+- Así, un rector válido puede adquirirse, pero su análisis nunca se
+  considera concluyente sobre el inventario completo.
+- No se modificaron los archivos históricos.
+
+Lote propio, preparado y sin ejecutar:
+
+- Invitación de 26-13-14853223 (1,98 MB, ruta
+  `…/INVMC/297161011/26-13-14853223/INVMC_PROCESO_26-13-14853223_297161011_140955069.pdf`).
+- Hash del plan dirigido:
+  `c33dd58f9a209dae2ae1780baa011456a455f49cc2b486f3a272dcdb297bbdd5`.
+- Hash de la cola SECOP I que confirmaría el trabajador (destino
+  `en01-target_secop1inv_xgcp5mgp_q1`):
+  `c8e918b62a58d6ca743712c794b64c6e00c4ee6283f9081751292a8a6b8f094d`.
+- 1 POST, 10 MiB y 12 s. Sin intentos previos.
+- Carurú cierra el 30-11 a las 10:00.
+
+Suite: 1113 pruebas aprobadas y 11 omitidas.

@@ -202,6 +202,11 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
                 }
             )
     for run in runs:
+        flagged = {
+            e.get("process_reference")
+            for e in (read_json(run / "errors.json", []) or [])
+            if isinstance(e, dict) and e.get("stage") == "inventory"
+        }
         for case in _results(read_json(run / "documents.json", [])):
             key = ref_to_key.get(case.get("process_reference"))
             if key is None or key not in records:
@@ -210,7 +215,10 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
             documents = case.get("documents") or []
             if not documents:
                 continue
-            complete = case.get("inventory_complete", True) is not False
+            complete = (
+                case.get("inventory_complete", True) is not False
+                and case.get("process_reference") not in flagged
+            )
             if complete or record.get("inventory") != "complete":
                 record["inventory"] = "complete" if complete else "incomplete"
             held = record.setdefault("documents", {})

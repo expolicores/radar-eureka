@@ -349,7 +349,14 @@ def recover_secop1_inventories(client, source, output, constancias, *, is_fatal,
                 else:
                     stop = "inventory_failed"
                 process_errors.append({"stage": "inventory", "code": code})
-        inventories.append({"process_reference": reference, "documents": documents})
+        inventories.append(
+            {
+                "process_reference": reference,
+                "documents": documents,
+                # A discarded row (invalid path, ambiguous control) leaves the inventory open.
+                "inventory_complete": not process_errors,
+            }
+        )
         outcomes.append(
             {
                 "process_reference": reference,
