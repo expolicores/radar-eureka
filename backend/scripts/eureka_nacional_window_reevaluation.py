@@ -37,6 +37,7 @@ RUNTIME_KEYS = (
     "excluded_reason",
     "sampled",
     "not_selected_reason",
+    "procedure_nature",
     "supply_prefilter_match",
     "preferred_modality",
 )
@@ -120,6 +121,7 @@ def reevaluate(
                     "deadline_at",
                     "commercial_confidence",
                     "category_exclusions",
+                    "procedure_nature",
                 )
             }
             | {

@@ -21,6 +21,7 @@ from pathlib import Path
 
 from eureka_nacional_commercial import assess_commercial, load_commercial_profile
 from eureka_nacional_findings import load_human_reviews
+from eureka_nacional_procedure import offers_closed_by_status, procedure_nature
 from licitaciones_freshness import BOGOTA
 
 PANEL_DIR = "panel"
@@ -330,8 +331,15 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
         }
         deadline = parse_deadline(record.get("deadline_at"))
         record["validity"] = (
-            "unknown" if deadline is None else "open" if deadline > now else "closed"
+            "closed"
+            if offers_closed_by_status(record)
+            else "unknown"
+            if deadline is None
+            else "open"
+            if deadline > now
+            else "closed"
         )
+        record["procedure"] = procedure_nature(record)
         record["url"] = public_url(key, record)
         record["documents_status"] = documents_status(record, receipts, attempts)
         own = [r for r in reviews if review_keys(key) & set(map(str, r.get("identifiers", [])))]
@@ -342,7 +350,11 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
             "history"
             if record["validity"] == "closed"
             else "excluded"
-            if record["commercial"]["exclusion"] and not own and "analysis" not in record
+            if not own
+            and (
+                record["procedure"]["nature"] == "preparatory"
+                or (record["commercial"]["exclusion"] and "analysis" not in record)
+            )
             else "validity_review"
             if record["validity"] == "unknown"
             else "open"

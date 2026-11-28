@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from spike_licitaciones_info import ROOT, normalized
 
-DEFAULT_PROFILE = ROOT / "config" / "eureka_nacional_commercial.v3.json"
+DEFAULT_PROFILE = ROOT / "config" / "eureka_nacional_commercial.v4.json"
 CODE = re.compile(r"(?<![\w.])\d{8}(?![\w.])")
 METHODS = ("unspsc", "keywords", "both")
 SERVICE_WORD = re.compile(r"\b(?:servicios?|logistic[oa]s?)\b")

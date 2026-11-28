@@ -37,6 +37,7 @@ from eureka_nacional_experience import (
     document_role_hint,
 )
 from eureka_nacional_findings import assess_finding, load_human_reviews
+from eureka_nacional_procedure import offers_closed_by_status, procedure_nature
 from licitaciones_candidate_contracts import CandidateProcess
 from licitaciones_cdp_runtime import (
     CandidateError,
@@ -394,13 +395,19 @@ def select_processes(candidates, args, now, discovery, profile):
         )
         process["preferred_modality"] = plain(process["modality"]) in preferred
         provider_terminal = plain(process["provider_status"]).removeprefix("proceso ") in terminal
-        if provider_terminal:
+        if provider_terminal or offers_closed_by_status(process):
             process["validity_status"] = "closed"
             process["validity_warning"] = "terminal_provider_status"
         process["supply_prefilter_match"] = (
             process["recent"] and process["commercial_exclusion"] is None
         )
-        reason = process["commercial_exclusion"]
+        # Only real contracting procedures that accept offers enter the opportunity flow.
+        process["procedure_nature"] = procedure_nature(process)
+        reason = (
+            "preparatory_procedure"
+            if process["procedure_nature"]["nature"] == "preparatory"
+            else process["commercial_exclusion"]
+        )
         opt_in_secop1 = include_secop1 and process["source"] == "secop1"
         if process.get("geography_mismatch"):
             reason = "outside_geography_scope"
@@ -430,6 +437,10 @@ def select_processes(candidates, args, now, discovery, profile):
             if len(examples) < 2:
                 examples.append(process["process_reference"])
             continue
+        if process["procedure_nature"]["nature"] == "undetermined":
+            # Visible for human review; no inventory, download, OCR or analysis is spent.
+            process["not_selected_reason"] = "procedure_nature_undetermined"
+            continue
         target = secop1_buckets if opt_in_secop1 else buckets
         departments = target.setdefault(selection_rank(process), {})
         department = plain(process["department"])
@@ -441,7 +452,11 @@ def select_processes(candidates, args, now, discovery, profile):
             secop1_buckets, getattr(args, "secop1_processes", 0)
         )
         for process in processes:
-            if process["excluded_reason"] is None and not process["sampled"]:
+            if (
+                process["excluded_reason"] is None
+                and not process["sampled"]
+                and not process.get("not_selected_reason")
+            ):
                 quota = "secop1" if include_secop1 and process["source"] == "secop1" else "secop2"
                 process["not_selected_reason"] = f"{quota}_selection_quota"
     discovery["processes"] = processes

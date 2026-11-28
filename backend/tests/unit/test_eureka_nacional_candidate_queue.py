@@ -94,7 +94,8 @@ def test_replay_keeps_the_stored_assessment_and_recompute_uses_the_current_profi
     original = {i for i, p in stored(stored_run).items() if not p["excluded_reason"]}
     assert {r["source_identity"] for r in replayed["rows"] if not r["excluded_reason"]} == original
     assert replayed["summary"]["commercial_profile"] is None
-    assert recomputed["summary"]["commercial_profile"] == "eureka-nacional-commercial-v3"
+    current = commercial.load_commercial_profile().version
+    assert recomputed["summary"]["commercial_profile"] == current
     assert recomputed["summary"]["descriptions_stored"] is False
     assert recomputed["summary"]["network_requests"] == 0
     rows = {r["source_identity"]: r for r in recomputed["rows"]}

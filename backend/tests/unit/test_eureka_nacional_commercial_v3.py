@@ -19,8 +19,9 @@ def assess(profile, obj):
     return commercial.assess_commercial(profile, obj, "", [])
 
 
-def test_default_profile_is_v3_and_earlier_versions_stay_loadable():
-    assert commercial.load_commercial_profile().version == "eureka-nacional-commercial-v3"
+def test_v3_and_earlier_versions_stay_loadable_after_v4():
+    assert commercial.load_commercial_profile().version == "eureka-nacional-commercial-v4"
+    assert V3.version == "eureka-nacional-commercial-v3"
     assert V2.hard_service_without_supply is False
     assert all(not category.context_terms for category in V2.categories)
 

@@ -1698,3 +1698,27 @@ No hace falta el estudio previo.
     `85d5a6c8a284b04fc6124f1e59fc763a3ff79b4d1c5bcdfbc8d5f009c0b7c41c`.
 - Suite: 1090 pruebas aprobadas.
 - Detalle en el [informe](eureka-nacional-experience-spike.md#cierre-del-mvp-hallazgos-actualizados-vigencia-por-confirmar-y-primeros-lotes).
+
+### Regla permanente: sólo procedimientos que reciben ofertas (28-11)
+
+- `eureka_nacional_procedure.py`. Se aplica en el descubrimiento, el
+  panel y el generador:
+  - las solicitudes de información, los sondeos o estudios de mercado y
+    los borradores se excluyen con su causa;
+  - un objeto redactado como consulta dentro de una modalidad
+    contractual queda «por confirmar», sin gastar recursos;
+  - los estados sin recepción de ofertas cierran el proceso.
+- Perfil comercial v4: la exclusión de laboratorio en alimentación
+  cambia sólo 2 procesos.
+- Históricos:
+  - 252 procedimientos preparatorios y 135 cerrados por estado;
+  - 6 de la cola de 71 eran solicitudes de información, entre ellos
+    los radios ya inventariados y analizados.
+- Lotes:
+  - SECOP I `00328aaf…` sin cambios;
+  - SECOP II nuevo
+    `50b5b16e1c992f630023bef1fd607370d042e361ece93b76544b4be495374a12`
+    (en01-abu8_p7u, 8 procesos);
+  - alternativa sin el proceso de semillas
+    `24a735d4c46e2224ebe906c8cbb80dfef83ddf56e382087c2b9ecfff32babc0e`.
+- Suite: 1110 pruebas aprobadas.

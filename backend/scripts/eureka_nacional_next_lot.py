@@ -55,6 +55,10 @@ def screen(record, now):
     deadline = panel_module.parse_deadline(record.get("deadline_at"))
     if record["view"] not in CANDIDATE_VIEWS:
         return f"vista_{record['view']}"
+    if record["procedure"]["nature"] == "preparatory":
+        return "procedimiento_preparatorio"
+    if record["procedure"]["nature"] == "undetermined":
+        return "naturaleza_por_confirmar"
     if deadline is not None and deadline - now < MIN_LEAD:
         return "cierre_inminente"
     if record["human"]["commercial"] == "not_interesting":

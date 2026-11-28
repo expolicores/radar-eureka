@@ -42,7 +42,7 @@ El estado formal del clasificador, el hallazgo visible y la revisión humana se 
 const D = __DATA__;
 const R = D.records;
 let view = "open", sortKey = null, sortDir = 1;
-const views = {open: "Abiertos", validity_review: "Vigencia por confirmar", history: "Histórico (cerrados o vencidos)", excluded: "Descartes comerciales"};
+const views = {open: "Abiertos", validity_review: "Vigencia por confirmar", history: "Histórico (cerrados o vencidos)", excluded: "Descartes (comerciales o procedimientos preparatorios)"};
 const tabs = document.getElementById("tabs");
 for (const [k, label] of Object.entries(views)) {
   const b = document.createElement("button"); b.textContent = label + " (" + R.filter(r => r.view === k).length + ")";
@@ -83,6 +83,7 @@ function detail(r) {
   parts.push("<b>Identidad:</b> " + esc(r.key) + " · origen: " + (r.origin === "manual_import" ? "importación manual" : "descubrimiento autónomo") +
     " · seleccionado: " + (r.selected ? "sí" : "no (cola)") + (r.mpne_control ? " · <b>control MPNE</b>" : ""));
   parts.push("<b>Corridas:</b> " + esc(r.runs.map(x => x.run).join(", ")));
+  parts.push("<b>Naturaleza del procedimiento:</b> " + esc(r.procedure.nature) + (r.procedure.reason ? " · " + esc(r.procedure.reason) + " · " + esc(r.procedure.evidence) : "") + " · modalidad: " + esc(r.modality || "—") + " · estado: " + esc(r.provider_status || "—"));
   if (a) {
     parts.push("<b>Análisis:</b> " + esc(a.file) + " · " + esc(a.method || "") + " · " + esc(a.status) + " (" + esc(a.reason) + ") · hallazgo " + esc(a.finding) + (a.finding_derived ? " (derivado)" : ""));
     if (a.refresh) parts.push("<b>Actualización con reglas vigentes:</b> " + esc(a.refresh.decision) + " · " + esc(a.refresh.file));
@@ -106,11 +107,11 @@ function render() {
   for (const r of rows.slice(0, 1500)) {
     const tr = document.createElement("tr"); tr.className = "row";
     const human = [r.human.experience ? D.human_experience[r.human.experience] : "", r.human.commercial ? D.human_commercial[r.human.commercial] : ""].filter(Boolean).join(" · ") || "—";
-    tr.innerHTML = "<td><span class='badge g-" + r.group + "'>" + esc(D.groups[r.group]) + "</span>" + (r.urgent ? "<span class='badge urgent'>Urgente</span>" : "") + "</td>" +
+    tr.innerHTML = "<td><span class='badge g-" + r.group + "'>" + esc(D.groups[r.group]) + "</span>" + (r.urgent ? "<span class='badge urgent'>Urgente</span>" : "") + (r.procedure.nature === "undetermined" ? "<span class='badge g-uncertain'>Naturaleza por confirmar</span>" : "") + "</td>" +
       "<td>" + esc((r.deadline_at || "sin fecha").slice(0, 16).replace("T", " ")) + "<div class='small'>" + esc(r.validity) + "</div></td>" +
       "<td>" + esc(r.department) + "<div class='small'>" + esc(r.entity_name) + "</div></td>" +
       "<td>" + esc((r.object || "").slice(0, 160)) + "</td>" +
-      "<td>" + esc(r.commercial.category || r.commercial.exclusion) + "<div class='small'>" + esc(r.commercial.priority || "") + " " + esc(r.commercial.confidence || "") + "</div></td>" +
+      "<td>" + esc(r.procedure.nature === "preparatory" ? "Preparatorio: " + r.procedure.reason : (r.commercial.category || r.commercial.exclusion)) + "<div class='small'>" + esc(r.commercial.priority || "") + " " + esc(r.commercial.confidence || "") + "</div></td>" +
       "<td>" + money(r.amount) + "</td>" +
       "<td>" + esc(r.analysis ? r.analysis.status : "sin análisis") + "</td>" +
       "<td>" + esc(human) + "</td>" +

@@ -107,6 +107,7 @@ def build_queue(run, recent_days, *, root=None):
                     for review in human_reviews_for([identity, row["process_reference"]], reviews)
                 ],
                 "experience": "undetermined_until_documents_are_read",
+                "procedure_nature": row.get("procedure_nature"),
                 "object": row["object"],
             }
         )

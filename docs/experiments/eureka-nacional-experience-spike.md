@@ -7902,3 +7902,99 @@ Lote 2, inventario SECOP II:
 Pendiente menor: el generador no excluye la modalidad «Solicitud de
 información a los Proveedores». Es una regla general simple que se
 puede añadir si se autoriza.
+
+### Regla permanente: sólo procedimientos que reciben ofertas
+
+Todo offline. No se modificaron el clasificador de experiencia, MPNE ni
+Eureka Regional.
+
+#### Regla (`eureka_nacional_procedure.py`)
+
+Se lee la naturaleza y la etapa del procedimiento, nunca los nombres de
+sus documentos:
+
+| Naturaleza | Señal | Efecto |
+|---|---|---|
+| Preparatorio | Modalidad «Solicitud de información a los Proveedores», sondeo o consulta de mercado, estudio de mercado | Excluido con la causa `solicitud_de_informacion_o_estudio_de_mercado` |
+| Preparatorio | Estado del proveedor «Borrador» (aún no recibe ofertas) | Excluido con la causa `borrador_sin_recepcion_de_ofertas` |
+| Por confirmar | El objeto empieza como consulta («Cotización…», «Solicitud de cotización…», «Estudio de mercado…») o declara que su fin es el estudio de mercado o el análisis del sector, dentro de una modalidad contractual o sin modalidad | Visible para revisión humana. No se selecciona para inventario, descargas, OCR ni análisis |
+| Contratación | Todo lo demás | Sin cambio |
+
+- Una convocatoria real que menciona su estudio de mercado, su análisis
+  del sector o las cotizaciones recibidas sigue siendo candidata (hay
+  pruebas de regresión para eso).
+- Los estados «ClosedForReplies», «Awarded», «Celebrado», «Liquidado»,
+  «Canceled» y «Terminado anormalmente» cierran el proceso aunque su
+  fecha sea futura.
+
+Dónde se aplica:
+
+- **Descubrimiento** (`select_processes`): `excluded_reason:
+  preparatory_procedure`. Los de naturaleza por confirmar quedan con
+  `not_selected_reason: procedure_nature_undetermined`. Esto alcanza a
+  la reevaluación de ventana y a la cola de candidatos.
+- **Panel**: los preparatorios van a «Descartes» con su causa. Los de
+  naturaleza por confirmar llevan una marca. El detalle muestra
+  naturaleza, modalidad y estado.
+- **Generador**: motivos `procedimiento_preparatorio` y
+  `naturaleza_por_confirmar`.
+- Los registros históricos se conservan con su causa.
+
+#### Perfil comercial v4
+
+- Igual que v3, con una exclusión general en alimentación para el
+  contexto de laboratorio: «laboratorio», «reactivos», «muestras de
+  alimentos».
+- Regresión v3 → v4 sobre los 2.025 procesos: sólo cambian 2, ambos de
+  laboratorio:
+  - CO1.NTC.11268185, reactivos para detectar crecimiento microbiano;
+  - un servicio de laboratorio clínico.
+- v1, v2 y v3 siguen cargables.
+
+#### Reevaluación de los históricos
+
+- 252 procedimientos preparatorios:
+  - 161 solicitudes de información;
+  - 91 borradores.
+
+  Estaban 14 en «Abiertos» y 20 en «Vigencia por confirmar».
+- 135 procesos con estado sin recepción de ofertas pasan al histórico.
+- No se encontró ningún caso de naturaleza por confirmar entre los
+  guardados: todos los objetos con lenguaje de consulta ya tenían la
+  modalidad de solicitud de información.
+- Panel: 204 abiertos, 42 por confirmar, 966 en el histórico y 813
+  descartes.
+- **De la cola de 71, 6 eran solicitudes de información.** Ahora están
+  en descartes:
+  - CO1.NTC.11288865 (radios);
+  - CO1.NTC.11289152 (ferretería);
+  - CO1.NTC.11291327 (herramientas);
+  - CO1.NTC.11291819 (papelería);
+  - CO1.NTC.11294029 (papelería);
+  - CO1.NTC.11294961 (aseo).
+
+  Además, CO1.NTC.11292749 pasa al histórico por estar «Canceled».
+- Lo de los radios ya había consumido recursos: entró en el lote de
+  inventario `78cf1d7f` y su «solicitud de cotización» se descargó y
+  analizó. Con la regla nueva no habría pasado.
+
+#### Lotes regenerados (no ejecutados)
+
+- SECOP I `en01-xgcp5mgp`: sin cambios. Hash
+  `00328aaf5905e7e68a44667bc155f7130c8b7e897bbdcaeda1499e71e85f0d1e`.
+- SECOP II: `CO1.NTC.11268779` (solicitud de información) y
+  `CO1.NTC.11268185` (laboratorio) salen del flujo. El lote recomendado
+  pasa a `en01-abu8_p7u`, con hash
+  `50b5b16e1c992f630023bef1fd607370d042e361ece93b76544b4be495374a12`
+  (verificado con el ejecutor): 8 procesos de mínima cuantía con cierre
+  el 30-11, unos 17 créditos, 25 como límite duro, y 300 s.
+- Alternativa sin CO1.NTC.11286458 («semillas e insumos para la
+  producción de alimentos», insumo agrícola clasificado en
+  alimentación): hash
+  `24a735d4c46e2224ebe906c8cbb80dfef83ddf56e382087c2b9ecfff32babc0e`
+  (7 procesos, unos 15 créditos).
+- CO1.NTC.11268822 (La Vega, cierre el 09-12) queda como lote propio de
+  `en01-ifqy1v2y`, en la posición 14.
+
+Pruebas: 21 nuevas (`test_eureka_nacional_procedure.py`). Suite: 1110
+aprobadas y 11 omitidas.
