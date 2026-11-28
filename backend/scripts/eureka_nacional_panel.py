@@ -16,7 +16,7 @@ import html
 import json
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from eureka_nacional_commercial import assess_commercial, load_commercial_profile
@@ -24,6 +24,8 @@ from eureka_nacional_findings import load_human_reviews
 from licitaciones_freshness import BOGOTA
 
 PANEL_DIR = "panel"
+REFRESH_DIR = "findings_refresh"
+URGENT = timedelta(hours=6)
 MIB = 1024 * 1024
 DOCUMENT_LIMIT = 10 * MIB
 SECOP1_PUBLIC = "https://www.contratos.gov.co/consultas/detalleProceso.do?numConstancia="
@@ -126,7 +128,7 @@ def derived_category(result):
     return "uncertain"
 
 
-def consolidate(root, *, now=None, reviews=None, profile=None):
+def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=True):
     """One record per identity across every stored run. Pure: reads files only."""
     now = now or datetime.now(BOGOTA)
     profile = profile or load_commercial_profile()
@@ -267,6 +269,7 @@ def consolidate(root, *, now=None, reviews=None, profile=None):
                 "finding": finding.get("category") or derived_category(result),
                 "finding_derived": not finding,
                 "finding_basis": finding.get("basis"),
+                "complete_primary": (result.get("document_coverage") or {}).get("complete_primary"),
                 "warnings": finding.get("warnings", []),
                 "indications": [
                     {
@@ -289,6 +292,29 @@ def consolidate(root, *, now=None, reviews=None, profile=None):
             records[key].setdefault("analysis_history", []).append(
                 {"file": f"{path.parent.name}/{path.name}", "status": result.get("status")}
             )
+
+    # 3b. Latest refresh with the current rules (versioned file; previous result kept).
+    refresh_file = latest_refresh(root) if apply_refresh else None
+    if refresh_file is not None:
+        refreshed = read_json(refresh_file, {}) or {}
+        for row in refreshed.get("rows", []):
+            record = records.get(row.get("key"))
+            if record is None or "analysis" not in record:
+                continue
+            note = {
+                "file": f"{PANEL_DIR}/{REFRESH_DIR}/{refresh_file.name}",
+                "decision": row["decision"],
+            }
+            if row["decision"] == "aplicado":
+                record["analysis_previous"] = record["analysis"]
+                record["analysis"] = {
+                    **{k: v for k, v in row["new"].items() if k != "documents"},
+                    "file": note["file"],
+                    "finding_derived": False,
+                    "refresh": note,
+                }
+            else:
+                record["analysis"]["refresh"] = note
 
     # 4. Derived fields.
     for key, record in records.items():
@@ -317,7 +343,13 @@ def consolidate(root, *, now=None, reviews=None, profile=None):
             if record["validity"] == "closed"
             else "excluded"
             if record["commercial"]["exclusion"] and not own and "analysis" not in record
+            else "validity_review"
+            if record["validity"] == "unknown"
             else "open"
+        )
+        # Closing soon: always shown as urgent for a human decision, never hidden.
+        record["urgent"] = bool(
+            record["validity"] == "open" and deadline is not None and deadline - now < URGENT
         )
         record["mpne_control"] = any(r.get("mpne_observation") for r in own)
         record["documents"] = sorted(
@@ -332,6 +364,11 @@ def consolidate(root, *, now=None, reviews=None, profile=None):
         "warnings": warnings,
         "records": sorted(records.values(), key=order_key),
     }
+
+
+def latest_refresh(root):
+    files = sorted((root / PANEL_DIR / REFRESH_DIR).glob("*.json"))
+    return files[-1] if files else None
 
 
 def governing(documents):

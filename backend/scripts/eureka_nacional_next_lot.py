@@ -32,6 +32,8 @@ SECOP1_INVENTORY_MAX = 5
 DOCUMENT_MAX = 8
 MIN_LEAD = timedelta(hours=6)
 NOT_PROPOSED_GROUPS = {"experience_required", "human_requirement"}
+CANDIDATE_VIEWS = {"open", "validity_review"}
+UNCONFIRMED = "_vigencia_por_confirmar"
 LOW_GROUPS = {"experience_indications"}
 
 
@@ -51,11 +53,9 @@ def rank(record):
 def screen(record, now):
     """Reason a record is not proposed, or None."""
     deadline = panel_module.parse_deadline(record.get("deadline_at"))
-    if record["view"] != "open":
+    if record["view"] not in CANDIDATE_VIEWS:
         return f"vista_{record['view']}"
-    if record["validity"] != "open" or deadline is None:
-        return "vigencia_desconocida"
-    if deadline - now < MIN_LEAD:
+    if deadline is not None and deadline - now < MIN_LEAD:
         return "cierre_inminente"
     if record["human"]["commercial"] == "not_interesting":
         return "descartado_comercialmente_por_el_titular"
@@ -336,19 +336,26 @@ def propose(root, *, now=None, panel=None):
     """Pure proposal: reads stored artifacts only."""
     panel = panel or panel_module.consolidate(root, now=now)
     now = panel_module.parse_deadline(panel["generated_for"])
-    candidates, skipped = [], []
+    dated, unconfirmed, skipped = [], [], []
     for record in panel["records"]:
         reason = screen(record, now)
         if reason is None:
-            candidates.append(record)
-        elif record["view"] == "open":
+            (dated if record["validity"] == "open" else unconfirmed).append(record)
+        elif record["view"] in CANDIDATE_VIEWS:
             skipped.append({"identity": record["key"], "reason": reason})
-    candidates.sort(key=rank)
-    lots = (
-        secop2_inventory_lots(root, candidates, skipped)
-        + secop1_inventory_lots(root, candidates, skipped)
-        + document_lots(root, candidates, skipped)
-    )
+    dated.sort(key=rank)
+    # No closing date: most recently published first, in their own lots, never recommended.
+    unconfirmed.sort(key=lambda r: r.get("published_at") or "", reverse=True)
+    unconfirmed.sort(key=lambda r: {"A": 0, "B": 1}.get(r["commercial"]["priority"], 2))
+
+    def build(candidates):
+        return (
+            secop2_inventory_lots(root, candidates, skipped)
+            + secop1_inventory_lots(root, candidates, skipped)
+            + document_lots(root, candidates, skipped)
+        )
+
+    lots = build(dated)
     lots.sort(
         key=lambda lot: (
             min((i.get("deadline_at") or "9999") for i in lot["items"]),
@@ -356,11 +363,18 @@ def propose(root, *, now=None, panel=None):
             lot["source_run"],
         )
     )
+    later = [
+        {**lot, "kind": lot["kind"] + UNCONFIRMED, "validity": "por_confirmar"}
+        for lot in build(unconfirmed)
+        if not lot["kind"].endswith("existing_queue")
+    ]
+    later.sort(key=lambda lot: (lot["kind"], lot["source_run"]))
+    lots += later
     seen = set()
     for position, lot in enumerate(lots, start=1):
         lot["position"] = position
-        # One recommended lot per kind: the one holding the nearest closing.
-        lot["recommended"] = lot["kind"] not in seen
+        # One recommended lot per kind among dated lots: the one with the nearest closing.
+        lot["recommended"] = not lot["kind"].endswith(UNCONFIRMED) and lot["kind"] not in seen
         seen.add(lot["kind"])
     reasons = {}
     for item in skipped:
@@ -372,10 +386,21 @@ def propose(root, *, now=None, panel=None):
         "lots": lots,
         "not_proposed_by_reason": reasons,
         "not_proposed": skipped,
+        "urgent_for_human_decision": [
+            {
+                "identity": r["key"],
+                "deadline_at": r.get("deadline_at"),
+                "url": r["url"],
+                "finding": r["group"],
+                "object": (r.get("object") or "")[:160],
+            }
+            for r in panel["records"]
+            if r.get("urgent")
+        ],
         "size_blocked_for_human_review": [
             {"identity": r["key"], "url": r["url"], "deadline_at": r.get("deadline_at")}
             for r in panel["records"]
-            if r["view"] == "open" and r["documents_status"] == "bloqueado_por_tamano"
+            if r["view"] in CANDIDATE_VIEWS and r["documents_status"] == "bloqueado_por_tamano"
         ],
     }
 

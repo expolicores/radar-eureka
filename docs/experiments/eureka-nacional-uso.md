@@ -1,0 +1,131 @@
+# Eureka Nacional · Uso diario
+
+Guía mínima para usar el panel nacional, registrar revisiones y pedir el
+siguiente lote. Todo funciona sin conexión: ningún comando de esta guía
+consulta el feed, inventaria, descarga ni hace POST. Las operaciones
+reales siguen necesitando una autorización expresa.
+
+Los comandos se ejecutan en PowerShell. Para no repetir la ruta, defina
+una vez por sesión:
+
+```powershell
+$eureka = "C:\Users\juank\Desktop\EUREKA NACIONAL\backend\scripts\eureka_nacional.ps1"
+```
+
+Si PowerShell bloquea scripts locales, use
+`powershell -ExecutionPolicy Bypass -File $eureka …` con los mismos
+argumentos.
+
+## 1. Regenerar y abrir el panel
+
+```powershell
+& $eureka panel
+```
+
+Consolida todas las corridas guardadas y abre `panel.html` en el
+navegador. El archivo queda en
+`.local\eureka-nacional-spike\panel\panel.html` y puede abrirse
+directamente después. Use `-NoAbrir` para solo regenerarlo.
+
+El panel tiene cuatro pestañas:
+
+- **Abiertos**: procesos con cierre futuro. Los que cierran en menos de
+  6 horas llevan la marca **Urgente** y el filtro «Solo urgentes».
+- **Vigencia por confirmar**: procesos sin fecha de cierre conocida. No
+  se dan por abiertos, pero no se pierden.
+- **Histórico**: cerrados o vencidos. Nunca se borran.
+- **Descartes comerciales**: fuera del perfil comercial vigente.
+
+Cada fila muestra por separado:
+
+- el hallazgo visible;
+- el estado formal del clasificador;
+- la revisión humana, con la conclusión sobre experiencia y la
+  valoración comercial;
+- el estado documental (incluido «bloqueado por tamaño») y el enlace al
+  expediente SECOP.
+
+Al hacer clic en una fila se ven la evidencia (página y texto), la
+versión y procedencia del análisis, el resultado anterior si fue
+actualizado y el historial de revisiones.
+
+## 2. Registrar una revisión humana
+
+```powershell
+& $eureka revisar CO1.NTC.11292238 -Experiencia sin_exigencia -Comercial interesante -Nota "Invitación p. 2: no se exige experiencia."
+```
+
+- `-Experiencia`: `sin_exigencia`, `exige` o `sin_determinar`.
+  Opcional.
+- `-Comercial`: `interesante`, `no_interesante` o `pendiente`.
+  Opcional, pero hay que indicar al menos una de las dos.
+- Para SECOP I, el proceso se indica como `secop1:26-13-14853757` o solo
+  con la constancia, `26-13-14853757`.
+- Otros argumentos opcionales:
+  - `-Nota "…"`;
+  - `-Evidencia "p. 12: …"` y `-Documento "Invitación"`, que aceptan
+    varios valores separados por comas;
+  - `-Fecha 2026-11-28`.
+- Para corregir una conclusión anterior distinta, agregue
+  `-Reemplazar`. La anterior queda en el historial.
+- El comando rechaza procesos inexistentes, revisiones repetidas y
+  textos con referencias del perfil o del proveedor.
+
+Para ver el historial:
+
+```powershell
+& $eureka revisiones CO1.NTC.11292238   # un proceso
+& $eureka revisiones                     # todas
+```
+
+Una revisión nunca cambia el estado formal del clasificador, la
+categoría del hallazgo ni MPNE. Se muestra aparte, y una revisión
+favorable hace destacar el proceso.
+
+## 3. Actualizar el panel después de una revisión
+
+`revisar` regenera el panel automáticamente. Basta con recargar la
+página en el navegador (F5). Para regenerarlo a mano:
+`& $eureka panel -NoAbrir`.
+
+## 4. Generar el siguiente lote
+
+```powershell
+& $eureka lote
+```
+
+- Muestra los lotes propuestos y guarda el detalle completo en
+  `.local\eureka-nacional-spike\panel\next_lot.json`.
+- Cada lote incluye:
+  - identidades exactas, objeto, departamento, cierre y prioridad;
+  - límites, presupuesto y hash completo;
+  - los comandos que se usarían al ejecutarlo.
+- **No ejecuta nada.**
+- `recommended: true` marca el lote de cada tipo con el cierre más
+  cercano.
+- Los lotes `…_vigencia_por_confirmar` contienen procesos sin fecha de
+  cierre. Nunca se recomiendan y van al final.
+- `urgent_for_human_decision` lista los procesos que cierran en menos
+  de 6 horas. El generador no los incluye, pero se muestran para que
+  usted decida.
+- `size_blocked_for_human_review` lista los rectores de más de 10 MiB,
+  con su enlace para revisión manual.
+
+## 5. Actualizar hallazgos con las reglas vigentes (ocasional)
+
+```powershell
+& $eureka actualizar-hallazgos
+```
+
+- Vuelve a leer los documentos ya descargados (con OCR local), aplica
+  las reglas vigentes y regenera el panel. Puede tardar varios minutos.
+- Cada actualización queda en un archivo nuevo en
+  `panel\findings_refresh\`, con el resultado anterior, el nuevo y la
+  decisión. Nunca reemplaza una lectura guardada más completa.
+
+## Requisitos
+
+- El intérprete de Python es el entorno virtual existente en
+  `COMPRAS PUBLICAS\backend\.venv`. Solo se usa, no se modifica. Para
+  usar otro intérprete, defina `$env:EUREKA_PYTHON`.
+- Tesseract en `C:\Program Files\Tesseract-OCR` (solo para el paso 5).

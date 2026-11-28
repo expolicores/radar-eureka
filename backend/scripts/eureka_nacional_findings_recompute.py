@@ -75,6 +75,58 @@ def process_index(*runs):
     return processes
 
 
+def extract_documents(inventory, receipts, *, runner, settings):
+    """Re-extract the held binaries of one process inventory (selective OCR plan)."""
+    budget = secop1.OcrBudget()
+    documents = []
+    for prior in inventory:
+        document = {
+            key: prior.get(key) for key in ("document_id", "name", "role", "role_hint", "extension")
+        }
+        document["document_id"] = str(document["document_id"])
+        document["complete"] = False
+        documents.append(document)
+        if document.get("role") == "excluded":
+            continue
+        if document.get("extension") not in {"pdf", "docx"}:
+            document["validation_gap"] = "formato_no_procesable"
+            continue
+        held = receipts.get(f"{document['document_id']}:{document['extension']}")
+        if held is None:
+            document["validation_gap"] = "no_descargado"
+            continue
+        source_run, record = held
+        storage = runner.spike.LocalBinaryStorage(source_run / "binaries")
+        spike_document = runner.spike.SpikeDocument(
+            document["name"], document["extension"], "", document["document_id"]
+        )
+        binary = runner.StoredBinary(**record)
+        try:
+            runner.verify_document_type(storage, binary, spike_document, runner.DOCUMENT_BYTES)
+            secop1.extract_with_ocr_plan(
+                runner.extract_document,
+                spike_document,
+                binary,
+                storage,
+                settings,
+                document,
+                budget,
+                per_document=(
+                    secop1.GOVERNING_OCR_PAGES
+                    if document.get("role") in {"primary", "amendment"}
+                    else SUPPORT_OCR_PAGES
+                ),
+            )
+        except Exception as error:
+            document["validation_gap"] = f"binario_no_verificado:{type(error).__name__}"
+            document["complete"] = False
+            continue
+        document["receipt_run"] = source_run.name
+        if not document["complete"]:
+            document["validation_gap"] = "cobertura_incompleta"
+    return documents
+
+
 def recompute(run, *, runner, settings, secop1_results=None, targeted=None, root=None):
     root = root or run.parent
     receipts = held_receipts(root)
@@ -105,54 +157,7 @@ def recompute(run, *, runner, settings, secop1_results=None, targeted=None, root
     ):
         if reference not in stored:
             continue  # only processes that were analyzed in the exploration
-        budget = secop1.OcrBudget()
-        documents = []
-        for prior in inventory:
-            document = {
-                key: prior.get(key)
-                for key in ("document_id", "name", "role", "role_hint", "extension")
-            }
-            document["document_id"] = str(document["document_id"])
-            document["complete"] = False
-            documents.append(document)
-            if document.get("role") == "excluded":
-                continue
-            if document.get("extension") not in {"pdf", "docx"}:
-                document["validation_gap"] = "formato_no_procesable"
-                continue
-            held = receipts.get(f"{document['document_id']}:{document['extension']}")
-            if held is None:
-                document["validation_gap"] = "no_descargado"
-                continue
-            source_run, record = held
-            storage = runner.spike.LocalBinaryStorage(source_run / "binaries")
-            spike_document = runner.spike.SpikeDocument(
-                document["name"], document["extension"], "", document["document_id"]
-            )
-            binary = runner.StoredBinary(**record)
-            try:
-                runner.verify_document_type(storage, binary, spike_document, runner.DOCUMENT_BYTES)
-                secop1.extract_with_ocr_plan(
-                    runner.extract_document,
-                    spike_document,
-                    binary,
-                    storage,
-                    settings,
-                    document,
-                    budget,
-                    per_document=(
-                        secop1.GOVERNING_OCR_PAGES
-                        if document.get("role") in {"primary", "amendment"}
-                        else SUPPORT_OCR_PAGES
-                    ),
-                )
-            except Exception as error:
-                document["validation_gap"] = f"binario_no_verificado:{type(error).__name__}"
-                document["complete"] = False
-                continue
-            document["receipt_run"] = source_run.name
-            if not document["complete"]:
-                document["validation_gap"] = "cobertura_incompleta"
+        documents = extract_documents(inventory, receipts, runner=runner, settings=settings)
         classification = classify_experience(documents, inventory_complete=bool(documents))
         process = processes.get(reference, {})
         previous = stored[reference]

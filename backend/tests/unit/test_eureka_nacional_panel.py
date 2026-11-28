@@ -138,7 +138,7 @@ def test_expired_processes_go_to_history_and_unknown_stays_visible(tmp_path):
     assert record(result, "CO1.NTC.1")["view"] == "history"
     assert record(result, "CO1.NTC.2")["view"] == "open"
     assert record(result, "CO1.NTC.3")["validity"] == "unknown"
-    assert record(result, "CO1.NTC.3")["view"] == "open"
+    assert record(result, "CO1.NTC.3")["view"] == "validity_review"
     assert [r["key"] for r in result["records"]][:2] == ["CO1.NTC.2", "CO1.NTC.3"]
 
 
@@ -445,3 +445,121 @@ def test_required_experience_is_never_proposed_but_stays_in_the_panel(tmp_path):
     assert {x["identity"]: x["reason"] for x in proposal["not_proposed"]}["CO1.NTC.1"] == (
         "experiencia_exigida"
     )
+
+
+# ---------------------------------------------------------------- validity review and urgency
+
+
+def test_unknown_validity_has_its_own_view_and_separate_lots(tmp_path):
+    make_run(tmp_path, "en01-a", [process(1, deadline=30), process(2, deadline=None)])
+    consolidated = build(tmp_path)
+
+    proposal = next_lot.propose(tmp_path, panel=consolidated)
+
+    assert record(consolidated, "CO1.NTC.2")["view"] == "validity_review"
+    kinds = {lot["kind"]: lot for lot in proposal["lots"]}
+    assert [i["identity"] for i in kinds["secop2_inventory"]["items"]] == ["CO1.NTC.1"]
+    unconfirmed = kinds["secop2_inventory_vigencia_por_confirmar"]
+    assert [i["identity"] for i in unconfirmed["items"]] == ["CO1.NTC.2"]
+    assert unconfirmed["recommended"] is False
+    assert unconfirmed["validity"] == "por_confirmar"
+    assert proposal["lots"][-1] is unconfirmed  # always after the dated lots
+
+
+def test_processes_closing_soon_stay_visible_as_urgent(tmp_path):
+    make_run(tmp_path, "en01-a", [process(1, deadline=3), process(2, deadline=30)])
+    consolidated = build(tmp_path)
+
+    proposal = next_lot.propose(tmp_path, panel=consolidated)
+
+    assert record(consolidated, "CO1.NTC.1")["urgent"] is True
+    assert record(consolidated, "CO1.NTC.1")["view"] == "open"
+    assert record(consolidated, "CO1.NTC.2")["urgent"] is False
+    assert [u["identity"] for u in proposal["urgent_for_human_decision"]] == ["CO1.NTC.1"]
+    assert all(i["identity"] != "CO1.NTC.1" for lot in proposal["lots"] for i in lot["items"])
+
+
+# ---------------------------------------------------------------- findings refresh
+
+
+def refresh_fixture(
+    tmp_path, monkeypatch, *, held=True, stored_complete=False, new_complete=True, waiver=True
+):
+    import eureka_nacional_findings_recompute as recompute
+    import eureka_nacional_findings_refresh as refresh
+
+    stored = {
+        "process_reference": f"licitaciones_info:{PROFILE_ID}:1",
+        "status": "not_resolved",
+        "review_category": "documentary_silence",
+        "document_coverage": {"complete_primary": stored_complete},
+    }
+    documents = [
+        {
+            "process_reference": f"licitaciones_info:{PROFILE_ID}:1",
+            "documents": [governing_doc("10")],
+        }
+    ]
+    make_run(tmp_path, "en01-a", [process(1)], documents=documents, results=[stored])
+    receipts = {"10:pdf": ("run", {})} if held else {}
+    monkeypatch.setattr(recompute, "held_receipts", lambda root: receipts)
+    text = "No se exigen experiencia ni Registro Único de Proponentes." if waiver else "Objeto."
+
+    def extract(inventory, receipts, *, runner, settings):
+        from types import SimpleNamespace
+
+        return [
+            {
+                **inventory[0],
+                "complete": new_complete,
+                "pages_seen": [1],
+                "total_pages": 1,
+                "fragments": [
+                    SimpleNamespace(
+                        text=text,
+                        source_locator={"page_number": 1, "extraction_method": "native_pdf_text"},
+                    )
+                ],
+            }
+        ]
+
+    monkeypatch.setattr(recompute, "extract_documents", extract)
+    consolidated = panel.consolidate(tmp_path, now=NOW, reviews=[], apply_refresh=False)
+    return refresh, refresh.refresh(tmp_path, runner=None, settings=None, panel=consolidated)
+
+
+def test_refresh_applies_current_rules_and_keeps_the_previous_result(tmp_path, monkeypatch):
+    refresh, rows = refresh_fixture(tmp_path, monkeypatch)
+    path = refresh.write_refresh(tmp_path, rows, now=NOW)
+
+    [row] = rows
+    assert row["decision"] == "aplicado"
+    assert row["new"]["method"] == "en01-contextual-v4"
+    assert row["new"]["review_category"] == "explicit_favorable"
+    assert row["previous"]["status"] == "not_resolved"
+    refreshed = panel.consolidate(tmp_path, now=NOW, reviews=[])
+    only = record(refreshed, "CO1.NTC.1")
+    assert only["analysis"]["refresh"]["decision"] == "aplicado"
+    assert only["analysis"]["status"] == "no_experience_required"  # single, fully read rector
+    assert only["analysis"]["finding"] == "confirmed"
+    assert only["analysis_previous"]["finding"] == "uncertain"
+    with pytest.raises(FileExistsError):
+        refresh.write_refresh(tmp_path, rows, now=NOW)  # a refresh is never overwritten
+    assert path.is_file()
+
+
+def test_refresh_needs_a_held_governing_document(tmp_path, monkeypatch):
+    _, rows = refresh_fixture(tmp_path, monkeypatch, held=False)
+
+    assert rows[0]["decision"] == "sin_evidencia_documental_suficiente"
+    assert "new" not in rows[0]
+
+
+def test_refresh_never_replaces_a_more_complete_stored_reading(tmp_path, monkeypatch):
+    refresh, rows = refresh_fixture(tmp_path, monkeypatch, stored_complete=True, new_complete=False)
+    refresh.write_refresh(tmp_path, rows, now=NOW)
+
+    assert rows[0]["decision"] == "conservado_previo_menor_cobertura"
+    kept = record(panel.consolidate(tmp_path, now=NOW, reviews=[]), "CO1.NTC.1")
+    assert kept["analysis"]["file"] == "en01-a/validation_results.json"
+    assert kept["analysis"]["refresh"]["decision"] == "conservado_previo_menor_cobertura"

@@ -16,7 +16,7 @@ th{cursor:pointer;background:#f4f6f9;position:sticky;top:0} tr.row:hover{backgro
 .g-priority_review{background:#bbf7d0}.g-uncertain{background:#fef3c7}.g-not_analyzed{background:#e5e7eb}
 .g-experience_indications{background:#fed7aa}.g-experience_required{background:#fecaca}.g-human_requirement{background:#b91c1c;color:#fff}
 .small{color:#5b6475;font-size:11px} .detail{background:#fafbfc;font-size:12px} .detail pre{white-space:pre-wrap;margin:2px 0}
-.count{margin-left:8px;color:#5b6475}
+.count{margin-left:8px;color:#5b6475} .urgent{background:#dc2626;color:#fff;margin-left:4px}
 </style></head><body>
 <h1>Eureka Nacional — candidatos sin experiencia exigida</h1>
 <div class="meta">Generado para __GENERATED__ · __RUNS__ corridas locales · perfil comercial __PROFILE__ · sin peticiones de red.
@@ -29,6 +29,7 @@ El estado formal del clasificador, el hallazgo visible y la revisión humana se 
 <select id="f-cat"><option value="">Categoría: todas</option></select>
 <select id="f-prio"><option value="">Prioridad: todas</option><option>A</option><option>B</option></select>
 <select id="f-review"><option value="">Revisión: todas</option><option value="none">Sin revisar</option><option value="any">Revisadas</option><option value="interesting">Interesantes</option><option value="not_interesting">No interesantes</option><option value="pending">Pendientes</option></select>
+<label><input type="checkbox" id="f-urgent"> Solo urgentes (&lt; 6 h)</label>
 <select id="f-docs"><option value="">Documentos: todos</option></select>
 <select id="f-source"><option value="">Fuente: todas</option><option value="secop2">SECOP II</option><option value="secop1">SECOP I</option><option value="other">Otras</option></select>
 <span class="count" id="count"></span></div>
@@ -41,7 +42,7 @@ El estado formal del clasificador, el hallazgo visible y la revisión humana se 
 const D = __DATA__;
 const R = D.records;
 let view = "open", sortKey = null, sortDir = 1;
-const views = {open: "Abiertos y vigencia desconocida", history: "Histórico (cerrados o vencidos)", excluded: "Descartes comerciales"};
+const views = {open: "Abiertos", validity_review: "Vigencia por confirmar", history: "Histórico (cerrados o vencidos)", excluded: "Descartes comerciales"};
 const tabs = document.getElementById("tabs");
 for (const [k, label] of Object.entries(views)) {
   const b = document.createElement("button"); b.textContent = label + " (" + R.filter(r => r.view === k).length + ")";
@@ -68,6 +69,7 @@ function matches(r) {
   const rv = document.getElementById("f-review").value, dc = document.getElementById("f-docs").value;
   const s = document.getElementById("f-source").value;
   if (r.view !== view) return false;
+  if (document.getElementById("f-urgent").checked && !r.urgent) return false;
   if (q && ![r.key, r.entity_name, r.object, r.department, r.municipality].join(" ").toLowerCase().includes(q)) return false;
   if (g && r.group !== g) return false; if (d && r.department !== d) return false;
   if (c && r.commercial.category !== c) return false; if (p && r.commercial.priority !== p) return false;
@@ -82,7 +84,9 @@ function detail(r) {
     " · seleccionado: " + (r.selected ? "sí" : "no (cola)") + (r.mpne_control ? " · <b>control MPNE</b>" : ""));
   parts.push("<b>Corridas:</b> " + esc(r.runs.map(x => x.run).join(", ")));
   if (a) {
-    parts.push("<b>Análisis:</b> " + esc(a.file) + " · " + esc(a.status) + " (" + esc(a.reason) + ") · hallazgo " + esc(a.finding) + (a.finding_derived ? " (derivado)" : ""));
+    parts.push("<b>Análisis:</b> " + esc(a.file) + " · " + esc(a.method || "") + " · " + esc(a.status) + " (" + esc(a.reason) + ") · hallazgo " + esc(a.finding) + (a.finding_derived ? " (derivado)" : ""));
+    if (a.refresh) parts.push("<b>Actualización con reglas vigentes:</b> " + esc(a.refresh.decision) + " · " + esc(a.refresh.file));
+    if (r.analysis_previous) parts.push("<b>Resultado anterior:</b> " + esc(r.analysis_previous.file) + " · " + esc(r.analysis_previous.method || "") + " · " + esc(r.analysis_previous.status) + " · hallazgo " + esc(r.analysis_previous.finding) + (r.analysis_previous.finding_derived ? " (derivado)" : ""));
     a.waivers.forEach(w => parts.push("<b>Declaración favorable</b> p." + esc(w.page) + ": <pre>" + esc(w.excerpt) + "</pre>"));
     a.indications.forEach(i => parts.push("<b>Indicio</b> p." + esc(i.page) + " " + esc(i.document) + ": <pre>" + esc(i.excerpt) + "</pre>"));
     if (a.warnings.length) parts.push("<b>Advertencias:</b> " + esc(a.warnings.join(", ")));
@@ -102,7 +106,7 @@ function render() {
   for (const r of rows.slice(0, 1500)) {
     const tr = document.createElement("tr"); tr.className = "row";
     const human = [r.human.experience ? D.human_experience[r.human.experience] : "", r.human.commercial ? D.human_commercial[r.human.commercial] : ""].filter(Boolean).join(" · ") || "—";
-    tr.innerHTML = "<td><span class='badge g-" + r.group + "'>" + esc(D.groups[r.group]) + "</span></td>" +
+    tr.innerHTML = "<td><span class='badge g-" + r.group + "'>" + esc(D.groups[r.group]) + "</span>" + (r.urgent ? "<span class='badge urgent'>Urgente</span>" : "") + "</td>" +
       "<td>" + esc((r.deadline_at || "sin fecha").slice(0, 16).replace("T", " ")) + "<div class='small'>" + esc(r.validity) + "</div></td>" +
       "<td>" + esc(r.department) + "<div class='small'>" + esc(r.entity_name) + "</div></td>" +
       "<td>" + esc((r.object || "").slice(0, 160)) + "</td>" +
@@ -119,6 +123,6 @@ function render() {
   }
 }
 document.querySelectorAll("th[data-k]").forEach(th => th.onclick = () => { sortDir = sortKey === th.dataset.k ? -sortDir : 1; sortKey = th.dataset.k; render(); });
-document.querySelectorAll(".filters input,.filters select").forEach(e => e.oninput = render);
+document.querySelectorAll(".filters input,.filters select").forEach(e => { e.oninput = render; e.onchange = render; });
 render();
 </script></body></html>
