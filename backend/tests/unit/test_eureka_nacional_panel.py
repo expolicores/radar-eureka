@@ -584,3 +584,93 @@ def test_document_lot_prefers_the_named_governing_document_over_a_hinted_one(tmp
 
     lot = next(lot for lot in proposal["lots"] if lot["kind"] == "secop2_documents")
     assert [i["document_id"] for i in lot["items"]] == ["12"]
+
+
+# ---------------------------------------------------------------- attention view
+
+
+def attention_run(tmp_path, *, status="not_resolved", review="documentary_silence", seen=None):
+    doc = governing_doc("10")
+    analysed = {**doc, "total_pages": 11, "pending_pages": [3, 5] if seen is None else []}
+    analysis = {
+        "process_reference": f"licitaciones_info:{PROFILE_ID}:1",
+        "status": status,
+        "review_category": review,
+        "documents": [analysed],
+        "evidence": [
+            {
+                "assertion_type": "NORMATIVA_CONDICIONAL",
+                "role": "primary",
+                "page": 10,
+                "excerpt": "Formato de Experiencia",
+            }
+        ],
+    }
+    documents = [
+        {
+            "process_reference": f"licitaciones_info:{PROFILE_ID}:1",
+            "documents": [
+                doc,
+                {**governing_doc("11"), "name": "Anexo 01 requisitos", "role": "support"},
+            ],
+        }
+    ]
+    make_run(tmp_path, "en01-a", [process(1)], documents=documents, results=[analysis])
+    write(tmp_path / "en01-a" / "download_receipts.json", {"10:pdf": {"sha256": "x"}})
+
+
+def test_uncertain_partial_reading_needs_attention_with_clause_and_missing_documents(tmp_path):
+    attention_run(tmp_path)
+
+    only = record(build(tmp_path), "CO1.NTC.1")
+
+    focus = only["attention"]
+    assert focus["signal"] == "Incertidumbre"
+    assert focus["coverage"] == [{"document": "Invitación pública", "seen": 9, "total": 11}]
+    assert "9 de 11 páginas" in focus["reason"]
+    assert focus["missing_documents"] == ["Anexo 01 requisitos"]
+    assert focus["clauses"] == [
+        {"page": 10, "text": "Formato de Experiencia", "kind": "condicional"}
+    ]
+
+
+def test_focused_ocr_clause_is_shown_without_changing_the_classification(tmp_path):
+    attention_run(tmp_path)
+    write(
+        tmp_path / "en01-a" / "focused_ocr_10_p3_5_t6.json",
+        {
+            "document_id": "10",
+            "pages": {
+                "5": {
+                    "experience_assertions": [
+                        {
+                            "type": "EXIGENCIA",
+                            "basis": "explicit_bidder_requirement",
+                            "clause": "requisitos habilitantes de capacidad de experiencia",
+                        }
+                    ]
+                }
+            },
+        },
+    )
+
+    only = record(build(tmp_path), "CO1.NTC.1")
+
+    assert only["group"] == "uncertain"
+    assert only["analysis"]["status"] == "not_resolved"
+    assert only["attention"]["clauses"][0]["kind"] == "ocr_focalizado"
+    assert only["attention"]["clauses"][0]["page"] == 5
+    assert "OCR focalizado" in only["attention"]["reason"]
+
+
+def test_reviewed_or_required_processes_do_not_ask_for_attention(tmp_path):
+    attention_run(tmp_path, status="experience_required", review="explicit_requirement")
+    required = record(build(tmp_path), "CO1.NTC.1")
+    reviewed = record(
+        build(tmp_path, [{"identifiers": ["CO1.NTC.1"], "commercial_assessment": "pending"}]),
+        "CO1.NTC.1",
+    )
+
+    assert required["attention"] is None
+    assert reviewed["attention"] is None
+    assert reviewed["view"] == "open"  # still visible

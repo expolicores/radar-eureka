@@ -1760,3 +1760,19 @@ No hace falta el estudio previo.
 - Corrección: las filas con error de inventario hacen que el
   inventario se trate como incompleto, sin bloquear un rector válido.
 - Suite: 1113 pruebas aprobadas.
+
+### Los Patios, Carurú y «Requieren atención» (28-11, noche)
+
+- Carurú: plan y cola verificados
+  (`c8e918b62a58d6ca743712c794b64c6e00c4ee6283f9081751292a8a6b8f094d`).
+  La confirmación expiró: 0 POST y cierre seguro. Reintentar requiere un
+  nuevo inicio de sesión y una nueva confirmación; cierra el 30-11 a las
+  10:00.
+- Los Patios, conmemoración: el OCR focalizado de la p. 5 encontró
+  requisitos habilitantes de «capacidad de experiencia». Lote de un solo
+  anexo `f74a08f884a7450cc548c48dc9809ec2ab16087d8e61885edc2ef151f1205425`,
+  sin ejecutar.
+- Panel: pestaña inicial «Requieren atención» (29 procesos), con la
+  señal, la cláusula y la página, los faltantes, el cierre, el enlace y
+  el motivo.
+- Suite: 1116 pruebas aprobadas.

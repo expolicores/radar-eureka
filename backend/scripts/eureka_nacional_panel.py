@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from eureka_nacional_commercial import assess_commercial, load_commercial_profile
+from eureka_nacional_experience import NON_GOVERNING_TITLE, document_title
 from eureka_nacional_findings import load_human_reviews
 from eureka_nacional_procedure import offers_closed_by_status, procedure_nature
 from licitaciones_freshness import BOGOTA
@@ -258,6 +259,12 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
                 analysis_files.append(path)
     analysis_files.sort(key=lambda p: (p.stat().st_mtime, str(p)))
     for path in analysis_files:
+        # Page coverage of the analysed documents, when the result itself does not carry it.
+        analysed_documents = {
+            case.get("process_reference"): case.get("documents") or []
+            for case in _results(read_json(path.parent / "documents.json", []))
+            if isinstance(case, dict)
+        }
         for result in _results(read_json(path)):
             if not isinstance(result, dict):
                 continue
@@ -279,6 +286,20 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
                 "finding_derived": not finding,
                 "finding_basis": finding.get("basis"),
                 "complete_primary": (result.get("document_coverage") or {}).get("complete_primary"),
+                "primary_coverage": primary_coverage(
+                    result.get("documents")
+                    or analysed_documents.get(result.get("process_reference"), [])
+                ),
+                "conditional": [
+                    {
+                        "page": e.get("page"),
+                        "document": e.get("document"),
+                        "excerpt": " ".join(str(e.get("excerpt", "")).split())[:300],
+                    }
+                    for e in (result.get("evidence") or [])
+                    if e.get("assertion_type") == "NORMATIVA_CONDICIONAL"
+                    and e.get("role") in {"primary", "amendment"}
+                ][:2],
                 "warnings": finding.get("warnings", []),
                 "indications": [
                     {
@@ -318,12 +339,23 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
                 record["analysis_previous"] = record["analysis"]
                 record["analysis"] = {
                     **{k: v for k, v in row["new"].items() if k != "documents"},
+                    "primary_coverage": primary_coverage(row["new"].get("documents") or []),
                     "file": note["file"],
                     "finding_derived": False,
                     "refresh": note,
                 }
             else:
                 record["analysis"]["refresh"] = note
+
+    # 3c. Focused OCR of selected pages (separate files; never changes the classification).
+    focused = {}
+    for path in sorted(root.glob("en01-*/focused_ocr_*.json")):
+        data = read_json(path, {}) or {}
+        for page, info in (data.get("pages") or {}).items():
+            for found in info.get("experience_assertions", []):
+                focused.setdefault(str(data.get("document_id")), []).append(
+                    {"file": f"{path.parent.name}/{path.name}", "page": int(page), **found}
+                )
 
     # 4. Derived fields.
     for key, record in records.items():
@@ -375,6 +407,10 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
         record["documents"] = sorted(
             (record.get("documents") or {}).values(), key=lambda d: d["document_id"]
         )
+        record["focused_ocr"] = [
+            item for d in record["documents"] for item in focused.get(d["document_id"], [])
+        ]
+        record["attention"] = attention(record)
         record.pop("source_url", None)
     return {
         "generated_for": now.isoformat(timespec="minutes"),
@@ -389,6 +425,84 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
 def latest_refresh(root):
     files = sorted((root / PANEL_DIR / REFRESH_DIR).glob("*.json"))
     return files[-1] if files else None
+
+
+def primary_coverage(documents):
+    """«seen/total» pages of the governing documents read by the analysis, when recorded."""
+    parts = []
+    for doc in documents:
+        if doc.get("role") not in {"primary", "amendment"} or not doc.get("total_pages"):
+            continue
+        total = doc["total_pages"]
+        pending = len(doc.get("pending_pages") or [])
+        parts.append({"document": doc.get("name"), "seen": total - pending, "total": total})
+    return parts
+
+
+ATTENTION_GROUPS = {
+    "confirmed": "Señal favorable",
+    "priority_review": "Señal favorable",
+    "uncertain": "Incertidumbre",
+}
+
+
+def attention(record):
+    """Why a process deserves the operator's review now, or None (never hides anything)."""
+    analysis = record.get("analysis")
+    if (
+        record["view"] not in {"open", "validity_review"}
+        or record["human"]["reviewed"]
+        or record["group"] not in ATTENTION_GROUPS
+        or not analysis
+    ):
+        return None
+    coverage = analysis.get("primary_coverage") or []
+    partial = [c for c in coverage if c["seen"] < c["total"]]
+    missing = [
+        d["name"]
+        for d in record["documents"]
+        if not d.get("held")
+        and d.get("role") != "excluded"
+        and not NON_GOVERNING_TITLE.search(document_title(d.get("name") or ""))
+    ]
+    clauses = [
+        {"page": w.get("page"), "text": w.get("excerpt"), "kind": "favorable"}
+        for w in analysis.get("waivers", [])
+    ] + [
+        {"page": f["page"], "text": f["clause"], "kind": "ocr_focalizado"}
+        for f in record.get("focused_ocr", [])
+    ]
+    if not clauses:
+        clauses = [
+            {"page": c.get("page"), "text": c.get("excerpt"), "kind": "condicional"}
+            for c in analysis.get("conditional", [])
+        ]
+    if record["group"] in {"confirmed", "priority_review"}:
+        reason = (
+            "Declaración favorable en el documento rector; confirmar con los documentos faltantes."
+        )
+    elif record.get("focused_ocr"):
+        reason = (
+            "El OCR focalizado encontró una mención de experiencia como requisito habilitante; "
+            "el detalle puede estar en un anexo pendiente."
+        )
+    elif partial:
+        reason = (
+            "Lectura parcial del rector: "
+            + ", ".join(f"{c['seen']} de {c['total']} páginas" for c in partial)
+            + "; sin cláusula decisiva en lo leído."
+        )
+    else:
+        reason = (
+            "Sin cláusula decisiva en el rector leído; revisar anexos y requisitos habilitantes."
+        )
+    return {
+        "signal": ATTENTION_GROUPS[record["group"]],
+        "clauses": clauses,
+        "coverage": coverage,
+        "missing_documents": missing,
+        "reason": reason,
+    }
 
 
 def governing(documents):
@@ -439,6 +553,12 @@ def documents_status(record, receipts, attempts):
         d["held"] = d in held
         d["size_blocked"] = d in blocked
         d["attempts"] = attempts.get(d["document_id"], [])
+    for d in documents.values():
+        d.setdefault(
+            "held",
+            f"{d['document_id']}:{d.get('extension') or 'pdf'}" in receipts
+            or any(a["outcome"] == "stored" for a in attempts.get(d["document_id"], [])),
+        )
     return state
 
 

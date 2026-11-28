@@ -8179,3 +8179,70 @@ Lote propio, preparado y sin ejecutar:
 - Carurú cierra el 30-11 a las 10:00.
 
 Suite: 1113 pruebas aprobadas y 11 omitidas.
+
+### Los Patios, Carurú y vista «Requieren atención» (28-11, noche)
+
+#### Carurú (26-13-14853223)
+
+- Plan dirigido escrito con el hash autorizado
+  `c33dd58f9a209dae2ae1780baa011456a455f49cc2b486f3a272dcdb297bbdd5`.
+- La cola generada coincide con la autorizada,
+  `c8e918b62a58d6ca743712c794b64c6e00c4ee6283f9081751292a8a6b8f094d`:
+  1 POST, inventario marcado como incompleto y fila defectuosa
+  conservada como advertencia en el `errors.json` de origen.
+- Inicio de sesión manual y preflight del trabajador listos.
+- **La ventana de confirmación de 10 minutos expiró sin confirmación**
+  (`confirmation: timeout`). Resultado:
+  - 0 POST y ningún intento registrado;
+  - contexto cerrado, desconexión registrada y marcador liberado.
+- El plan sigue vigente. Reintentar requiere un nuevo inicio de sesión
+  y una nueva confirmación. Carurú cierra el 30-11 a las 10:00.
+
+#### Los Patios, conmemoración (CO1.NTC.11285602)
+
+- OCR focalizado offline de las páginas 3 y 5 de la invitación ya
+  descargada. Con la configuración ordinaria funcionó (17 s).
+- Resultado en
+  `en01-target_inv_abu8_p7u/focused_ocr_897986704_p3_5_t6.json`:
+  - p. 3: pagos y vigilancia, sin cláusulas de experiencia;
+  - p. 5, «7. Requisitos habilitantes»: «el oferente deberá acreditar
+    los siguientes requisitos habilitantes de capacidad jurídica y
+    capacidad de experiencia…». Es la misma plantilla del proceso de
+    papelería.
+- Con las 11 páginas ya leídas, la invitación indica que la experiencia
+  es un requisito habilitante. El detalle probablemente está en el
+  «Anexo 01 requisitos habilitantes – víctima».
+- No se cambió la clasificación. El panel muestra la cláusula como
+  «OCR focalizado».
+- Nuevo lote de un solo anexo (sin ejecutar): documento 897986701, hash
+  `f74a08f884a7450cc548c48dc9809ec2ab16087d8e61885edc2ef151f1205425`,
+  10 MiB y 12 s, sin intentos previos. El lote anterior de dos anexos
+  (`7c99a5a9…`) queda descartado.
+
+#### Molagavita
+
+- Sigue con incertidumbre: invitación escaneada de 57 páginas, 12 leídas.
+- La p. 10 tiene una mención condicionada al «Formato de Experiencia».
+- No se dedicó OCR exhaustivo.
+
+#### Panel: pestaña «Requieren atención»
+
+- Primera pestaña del panel. Reúne procesos abiertos o con vigencia por
+  confirmar que tienen una señal favorable (confirmado o prioritario) o
+  incertidumbre, que ya tienen un análisis y que no han sido revisados
+  por el titular.
+- Por proceso muestra:
+  - la señal;
+  - el cierre con fecha y hora;
+  - la cláusula y la página (declaración favorable, OCR focalizado o
+    mención condicionada);
+  - las páginas leídas del rector;
+  - los documentos faltantes, sin contar los administrativos (CDP, PAA,
+    BPIN, análisis del sector);
+  - el motivo de la revisión;
+  - el enlace al expediente.
+- Hoy hay 29 procesos, ordenados por cierre.
+- Los procesos con exigencia formal, con indicios o ya revisados no
+  aparecen ahí, pero siguen en sus pestañas. El OCR focalizado se lee de
+  archivos separados y nunca cambia la clasificación.
+- Pruebas: 3 nuevas. Suite: 1116 aprobadas y 11 omitidas.

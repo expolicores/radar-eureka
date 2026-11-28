@@ -27,7 +27,23 @@ navegador. El archivo queda en
 `.local\eureka-nacional-spike\panel\panel.html` y puede abrirse
 directamente después. Use `-NoAbrir` para solo regenerarlo.
 
-El panel tiene cuatro pestañas:
+El panel abre en la pestaña **Requieren atención**: procesos abiertos con una
+señal favorable o con incertidumbre, analizados y sin revisión humana. Cada
+fila muestra:
+
+- la señal;
+- la fecha y hora de cierre;
+- la cláusula y la página (declaración favorable, OCR focalizado o mención
+  condicionada);
+- las páginas leídas del rector;
+- los documentos faltantes;
+- el motivo de la revisión;
+- el enlace al expediente.
+
+Al registrar una revisión, el proceso sale de esta pestaña, pero sigue
+visible en las demás.
+
+Además hay cuatro pestañas:
 
 - **Abiertos**: procesos con cierre futuro. Los que cierran en menos de
   6 horas llevan la marca **Urgente** y el filtro «Solo urgentes».

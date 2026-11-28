@@ -33,19 +33,20 @@ El estado formal del clasificador, el hallazgo visible y la revisión humana se 
 <select id="f-docs"><option value="">Documentos: todos</option></select>
 <select id="f-source"><option value="">Fuente: todas</option><option value="secop2">SECOP II</option><option value="secop1">SECOP I</option><option value="other">Otras</option></select>
 <span class="count" id="count"></span></div>
-<table><thead><tr>
+<table><thead id="head"><tr>
 <th data-k="group">Hallazgo</th><th data-k="deadline_at">Cierre</th><th data-k="department">Departamento / entidad</th>
 <th data-k="object">Objeto</th><th data-k="category">Categoría</th><th data-k="amount">Presupuesto</th>
 <th data-k="formal">Estado formal</th><th data-k="human">Revisión humana</th><th data-k="docs">Documentos</th><th>Expediente</th>
 </tr></thead><tbody id="rows"></tbody></table>
 <script>
 const D = __DATA__;
+const HEAD = document.getElementById("head").innerHTML;
 const R = D.records;
-let view = "open", sortKey = null, sortDir = 1;
-const views = {open: "Abiertos", validity_review: "Vigencia por confirmar", history: "Histórico (cerrados o vencidos)", excluded: "Descartes (comerciales o procedimientos preparatorios)"};
+let view = "attention", sortKey = null, sortDir = 1;
+const views = {attention: "Requieren atención", open: "Abiertos", validity_review: "Vigencia por confirmar", history: "Histórico (cerrados o vencidos)", excluded: "Descartes (comerciales o procedimientos preparatorios)"};
 const tabs = document.getElementById("tabs");
 for (const [k, label] of Object.entries(views)) {
-  const b = document.createElement("button"); b.textContent = label + " (" + R.filter(r => r.view === k).length + ")";
+  const b = document.createElement("button"); b.textContent = label + " (" + R.filter(r => k === "attention" ? r.attention : r.view === k).length + ")";
   b.onclick = () => { view = k; render(); }; b.dataset.v = k; tabs.appendChild(b);
 }
 function fill(id, values, labels) { const s = document.getElementById(id);
@@ -68,7 +69,7 @@ function matches(r) {
   const c = document.getElementById("f-cat").value, p = document.getElementById("f-prio").value;
   const rv = document.getElementById("f-review").value, dc = document.getElementById("f-docs").value;
   const s = document.getElementById("f-source").value;
-  if (r.view !== view) return false;
+  if (view === "attention" ? !r.attention : r.view !== view) return false;
   if (document.getElementById("f-urgent").checked && !r.urgent) return false;
   if (q && ![r.key, r.entity_name, r.object, r.department, r.municipality].join(" ").toLowerCase().includes(q)) return false;
   if (g && r.group !== g) return false; if (d && r.department !== d) return false;
@@ -98,14 +99,35 @@ function detail(r) {
     esc(D.human_experience[h.observation] || h.observation || "—") + " · " + esc(D.human_commercial[h.commercial_assessment] || "—") + "<pre>" + esc(h.note || "") + "</pre>"));
   return parts.join("<br>");
 }
+function attentionRow(r) {
+  const a = r.attention;
+  const clauses = a.clauses.length ? a.clauses.map(c => "p. " + esc(c.page) + (c.kind === "ocr_focalizado" ? " (OCR focalizado)" : c.kind === "condicional" ? " (mención condicionada)" : "") + ": <i>" + esc((c.text || "").slice(0, 260)) + "</i>").join("<br>") : "Sin cláusula de experiencia en lo leído";
+  const coverage = a.coverage.map(c => esc(c.seen) + "/" + esc(c.total) + " págs.").join(", ");
+  return "<td><span class='badge " + (a.signal === "Señal favorable" ? "g-priority_review" : "g-uncertain") + "'>" + esc(a.signal) + "</span>" + (r.urgent ? "<span class='badge urgent'>Urgente</span>" : "") + "</td>" +
+    "<td>" + esc((r.deadline_at || "sin fecha").slice(0, 16).replace("T", " ")) + "</td>" +
+    "<td>" + esc(r.department) + " · " + esc(r.municipality || "") + "<div class='small'>" + esc(r.entity_name) + "</div><div class='small'>" + esc((r.object || "").slice(0, 140)) + "</div></td>" +
+    "<td>" + clauses + (coverage ? "<div class='small'>Leído: " + coverage + "</div>" : "") + "</td>" +
+    "<td>" + esc(a.missing_documents.join(", ") || "—") + "</td>" +
+    "<td>" + esc(a.reason) + "</td>" +
+    "<td>" + (r.url ? "<a href='" + esc(r.url) + "' target='_blank' rel='noopener noreferrer'>SECOP</a>" : "—") + "</td>";
+}
 function render() {
   [...tabs.children].forEach(b => b.classList.toggle("on", b.dataset.v === view));
   let rows = R.filter(matches);
   if (sortKey) rows = rows.slice().sort((x, y) => (value(x, sortKey) > value(y, sortKey) ? 1 : value(x, sortKey) < value(y, sortKey) ? -1 : 0) * sortDir);
   document.getElementById("count").textContent = rows.length + " procesos";
+  document.getElementById("head").innerHTML = view === "attention"
+    ? "<tr><th>Señal</th><th>Cierre</th><th>Proceso</th><th>Cláusula y página</th><th>Documentos faltantes</th><th>Por qué revisarlo</th><th>Expediente</th></tr>"
+    : HEAD;
+  bindHeaders();
   const body = document.getElementById("rows"); body.innerHTML = "";
   for (const r of rows.slice(0, 1500)) {
     const tr = document.createElement("tr"); tr.className = "row";
+    if (view === "attention") {
+      tr.innerHTML = attentionRow(r);
+      body.appendChild(tr);
+      continue;
+    }
     const human = [r.human.experience ? D.human_experience[r.human.experience] : "", r.human.commercial ? D.human_commercial[r.human.commercial] : ""].filter(Boolean).join(" · ") || "—";
     tr.innerHTML = "<td><span class='badge g-" + r.group + "'>" + esc(D.groups[r.group]) + "</span>" + (r.urgent ? "<span class='badge urgent'>Urgente</span>" : "") + (r.procedure.nature === "undetermined" ? "<span class='badge g-uncertain'>Naturaleza por confirmar</span>" : "") + "</td>" +
       "<td>" + esc((r.deadline_at || "sin fecha").slice(0, 16).replace("T", " ")) + "<div class='small'>" + esc(r.validity) + "</div></td>" +
@@ -123,7 +145,7 @@ function render() {
     body.appendChild(tr); body.appendChild(dt);
   }
 }
-document.querySelectorAll("th[data-k]").forEach(th => th.onclick = () => { sortDir = sortKey === th.dataset.k ? -sortDir : 1; sortKey = th.dataset.k; render(); });
+function bindHeaders() { document.querySelectorAll("th[data-k]").forEach(th => th.onclick = () => { sortDir = sortKey === th.dataset.k ? -sortDir : 1; sortKey = th.dataset.k; render(); }); }
 document.querySelectorAll(".filters input,.filters select").forEach(e => { e.oninput = render; e.onchange = render; });
 render();
 </script></body></html>
