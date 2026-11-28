@@ -7998,3 +7998,88 @@ Dónde se aplica:
 
 Pruebas: 21 nuevas (`test_eureka_nacional_procedure.py`). Suite: 1110
 aprobadas y 11 omitidas.
+
+### Inventarios nacionales autorizados (28-11, tarde): SECOP I 00328aaf y SECOP II 24a735d4
+
+Controles antes de cada lote:
+
+- rama nacional en `ac971f1`;
+- hash recalculado e idéntico al autorizado;
+- sin inventarios ni intentos previos;
+- sin marcador preventivo;
+- una sola pestaña, en Contratos;
+- preflight con sesión válida, `only_configured`, `profile_count: 1` y
+  sin cambio de perfil.
+
+#### SECOP I (`00328aaf…0d1e`, en01-xgcp5mgp, modo cola)
+
+- 5 inventarios, 5 créditos de 5, 12,5 s, sin parada ni marcador. Sin
+  POST, descargas ni feed.
+- Salida: `en01-secop1inv_xgcp5mgp_q1`. Cola de adquisición
+  `c961b75a1150c67bd8f1aa51b6e29a65fd18b80c3f64563a49de65d49222fe62`
+  (4 invitaciones).
+
+| Constancia | Cierre | Documentos | Invitación |
+|---|---|---|---|
+| 26-13-14853211 Coyaima | 30-11 07:15 | Aviso, Invitación, «Documentos precontractuales» (22,92 MB), Decreto 085 | 397 KB, en cola |
+| 26-13-14853189 Tumaco | 30-11 10:00 | Anexos, Invitación, Estudios previos, Disponibilidad | 743 KB, en cola |
+| 26-13-14853223 Carurú | 30-11 10:00 | 9 documentos: Anexos, Invitación, Estudios previos, Estudio de sector, Ficha técnica, Presupuesto, Estudio de mercado, CDP, Solicitud de cotizaciones | 1,98 MB, **fuera de la cola**: otra fila del inventario trajo una ruta inválida (`invalid_relative_path`) y el flujo excluye el proceso completo por precaución |
+| 26-13-14853082 Molagavita | 01-12 17:00 | Formatos y anexos, Invitación, Matriz de riesgos, Estudios previos, Estudios del sector | 879 KB, en cola |
+| 26-13-14853125 Acandí | 31-12 17:00 | 3 formatos, Invitación, Estudios previos, Designación del comité, CDP | 381 KB, en cola |
+
+#### SECOP II (`24a735d4…bc0e`, en01-abu8_p7u, 7 procesos, sin San Roque)
+
+- El plan reconstruido dio exactamente el hash autorizado.
+- 7 de 7 inventarios completos, 15 créditos de 25, 34 s, sin fallos.
+  Sin descargas, streaming ni feed.
+
+| Proceso | Cierre | Rector | Otros |
+|---|---|---|---|
+| CO1.NTC.11285403 Zaragoza | 30-11 08:15 | «4. Invitación pública MC-PS-117-2026» | CDP, decreto, estudios previos |
+| CO1.NTC.11285010 Cómbita | 30-11 08:30 | «4. Invitación pública 051-2026» | Análisis del sector, CDP, PAA, estudios previos, respuesta a la limitación (mipyme) |
+| CO1.NTC.11285602 Los Patios (conmemoración) | 30-11 09:00 | «Invitación MC-SG-91-2026» | Anexo 01 de requisitos habilitantes, propuesta económica, formatos, estudios previos, estudio de precios |
+| CO1.NTC.11284522 Los Patios (papelería y cómputo) | 30-11 10:00 | «Invitación pública mínima cuantía 88-2026» | Requisitos habilitantes, propuesta económica, formatos, estudios previos, estudio de precios |
+| CO1.NTC.11284897 Cartagena (tóner) | 30-11 16:00 | «4. Invitación pública tintas y tóners (firmado)» | Estudios previos, análisis del sector, CDP, anexos (docx, xlsx) |
+| CO1.NTC.11285720 Dosquebradas (alimentación) | 30-11 17:30 | «Invitación pública IP-055-2026 ajustada» | Convocatoria a veedurías, estudios previos y del sector, anexos, promesa de proveeduría |
+| CO1.NTC.11286039 Pauna (alimentación, refrigerios y hospedaje) | 30-11 18:00 | «Invitación-11» | Estudios previos, matriz de riesgos, CDP, cotizaciones |
+
+- En Los Patios hay un anexo específico de requisitos habilitantes,
+  útil para la revisión.
+- San Roque (CO1.NTC.11286458) no se inventarió. Se registró con el
+  comando de revisiones la decisión del titular: valoración comercial
+  «pendiente», objeto de semillas e insumos agrícolas mal representado
+  como alimentación, y sin exclusión permanente de los suministros
+  agrícolas.
+
+#### Corrección del generador
+
+- Elegía «Convocatoria a veedurías» (rector sólo por pista) antes que la
+  invitación ajustada de Dosquebradas.
+- Ahora prefiere el documento rector por nombre al que sólo tiene una
+  pista. Hay prueba de regresión.
+
+#### Propuesta de adquisición documental (no ejecutada)
+
+1. **SECOP II, 7 invitaciones** (`en01-inv_abu8_p7u`), hash
+   `7e36ba068febe084c738623e6d007a6366475e3204b5ed792a8817f2407ca127`
+   (verificado con `preview_plan`):
+   - documentos 897965444 (Zaragoza), 897898007 (Cómbita), 897986704
+     (Los Patios, conmemoración), 897836511 (Los Patios, papelería),
+     897939722 (Cartagena), 898026250 (Dosquebradas), 898093108
+     (Pauna);
+   - 10 MiB y 12 s por documento, sin reintentos, 0 créditos;
+   - el respaldo de Edge sólo tras un HTTP 403, si se autoriza;
+   - sin intentos previos.
+2. **SECOP I, cola existente** `c961b75a…fe62` (`en01-secop1inv_xgcp5mgp_q1`):
+   - invitaciones de Coyaima (397 KB), Tumaco (743 KB), Molagavita
+     (879 KB) y Acandí (381 KB);
+   - 4 POST como máximo, con inicio de sesión manual y confirmación del
+     hash.
+3. **Carurú** no tiene cola SECOP I por la fila inválida. Para
+   recuperarlo habría que reconstruir su cola offline o revisarlo a
+   mano desde el expediente.
+
+Ningún inventario completo permite concluir ausencia de experiencia;
+eso exige leer los rectores.
+
+Suite: 1111 pruebas aprobadas y 11 omitidas.

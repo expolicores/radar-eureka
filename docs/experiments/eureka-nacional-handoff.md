@@ -1722,3 +1722,23 @@ No hace falta el estudio previo.
   - alternativa sin el proceso de semillas
     `24a735d4c46e2224ebe906c8cbb80dfef83ddf56e382087c2b9ecfff32babc0e`.
 - Suite: 1110 pruebas aprobadas.
+
+### Inventarios nacionales (28-11, tarde)
+
+- SECOP I `00328aaf…`:
+  - 5 inventarios, 5 créditos y 12,5 s;
+  - cola de adquisición `c961b75a…` con 4 invitaciones;
+  - Carurú quedó fuera de la cola por una fila con ruta inválida.
+- SECOP II `24a735d4…`: el plan reconstruido coincidió; 7 de 7
+  completos, 15 créditos y 34 s. Se identificaron las invitaciones de
+  los 7 procesos.
+- San Roque: se registró la decisión del titular (pendiente, semillas e
+  insumos agrícolas).
+- El generador ahora prefiere el rector por nombre al que sólo tiene
+  una pista.
+- Propuesta documental, sin ejecutar:
+  - SECOP II `7e36ba068febe084c738623e6d007a6366475e3204b5ed792a8817f2407ca127`
+    (7 invitaciones);
+  - SECOP I `c961b75a1150c67bd8f1aa51b6e29a65fd18b80c3f64563a49de65d49222fe62`
+    (4 invitaciones).
+- Suite: 1111 pruebas aprobadas.

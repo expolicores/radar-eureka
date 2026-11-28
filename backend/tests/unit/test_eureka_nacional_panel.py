@@ -563,3 +563,24 @@ def test_refresh_never_replaces_a_more_complete_stored_reading(tmp_path, monkeyp
     kept = record(panel.consolidate(tmp_path, now=NOW, reviews=[]), "CO1.NTC.1")
     assert kept["analysis"]["file"] == "en01-a/validation_results.json"
     assert kept["analysis"]["refresh"]["decision"] == "conservado_previo_menor_cobertura"
+
+
+def test_document_lot_prefers_the_named_governing_document_over_a_hinted_one(tmp_path):
+    hinted = {
+        **governing_doc("11"),
+        "name": "Convocatoria a veedurías",
+        "role": "unknown",
+        "role_hint": "primary",
+    }
+    documents = [
+        {
+            "process_reference": f"licitaciones_info:{PROFILE_ID}:1",
+            "documents": [hinted, governing_doc("12")],
+        }
+    ]
+    make_run(tmp_path, "en01-a", [process(1)], documents=documents)
+
+    proposal = next_lot.propose(tmp_path, panel=build(tmp_path))
+
+    lot = next(lot for lot in proposal["lots"] if lot["kind"] == "secop2_documents")
+    assert [i["document_id"] for i in lot["items"]] == ["12"]

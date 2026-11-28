@@ -203,6 +203,8 @@ def governing_candidate(record):
     ]
     if not rectors:
         return None, "sin_rector_identificado"
+    # A document governing by its name comes before one that is only hinted as governing.
+    rectors.sort(key=lambda d: d.get("role") != "primary")
     for doc in rectors:
         if doc.get("held"):
             return None, "rector_ya_descargado"
