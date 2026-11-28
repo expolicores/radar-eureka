@@ -7792,3 +7792,113 @@ panel actualizado → siguiente lote.
 6. **Uso diario.** El panel se regenera por comando y las revisiones se
    registran por comando; no hay edición desde el navegador. Para el
    MVP basta.
+
+### Cierre del MVP: hallazgos actualizados, vigencia por confirmar y primeros lotes
+
+Commit `28ec0c3`. Todo offline. Guía de uso diario en
+[eureka-nacional-uso.md](eureka-nacional-uso.md), con el comando único
+`backend/scripts/eureka_nacional.ps1`:
+
+| Acción | Uso |
+|---|---|
+| Regenerar y abrir el panel | `panel` |
+| Registrar una revisión (regenera el panel) | `revisar <proceso> -Experiencia … -Comercial …` |
+| Ver el historial de revisiones | `revisiones` |
+| Proponer el siguiente lote | `lote` |
+| Actualizar hallazgos | `actualizar-hallazgos` |
+
+#### Hallazgos históricos actualizados
+
+- Herramienta nueva `eureka_nacional_findings_refresh.py`. Vuelve a leer
+  los binarios guardados con el mismo plan de OCR selectivo y aplica las
+  reglas vigentes (`en01-contextual-v4`).
+- Sólo se aplica si hay un documento rector descargado. Nunca reemplaza
+  una lectura guardada con el rector completo por otra menos completa.
+- Cada actualización es un archivo nuevo en `panel/findings_refresh/`,
+  con el resultado anterior (archivo, método, estado y hallazgo), el
+  nuevo y la decisión. El panel muestra ambos.
+- Ejecución `20261128T215236Z`, sin red ni IA:
+  - 69 actualizados;
+  - 35 conservados por falta de rector descargado;
+  - 0 conservados por tener una lectura anterior más completa.
+
+Cambios de categoría (todos verificados contra la cláusula y la
+página):
+
+| Antes → ahora | Procesos | Lectura |
+|---|---|---|
+| Incierto derivado → indicios de experiencia exigida | 26 | Ahora se leen cláusulas concretas («El proponente deberá acreditar experiencia mínima…», «máximo dos certificaciones…»). Siguen visibles |
+| Incierto derivado → experiencia exigida | 5 | Exigencia formal explícita (por ejemplo, «Aportar como experiencia general dos (2) contratos…») |
+| Indicios derivados → experiencia exigida | 2 | Exigencia formal explícita |
+| Incierto → indicios | 2 | Buenaventura (p. 12) y otro con una exigencia leída |
+| Incierto → prioritario para revisión | 1 | Durania, por su renuncia explícita (p. 2). Es el único cambio favorable |
+| Exigida → incierto | 1 | Elías: la exigencia formal antigua venía de una cláusula de desempate. La revisión humana «exige experiencia» se mantiene aparte y el panel la muestra así |
+| Sin cambio de categoría | 32 | Ahora sin categoría «derivada» |
+
+No se forzó ningún favorable y ninguna incertidumbre se eliminó sin una
+cláusula leída.
+
+#### Vigencia por confirmar y urgencias
+
+- Los 62 procesos sin fecha de cierre tienen su propia pestaña,
+  «Vigencia por confirmar». No se presentan como abiertos y no se
+  pierden.
+- El generador los propone en lotes propios (`…_vigencia_por_confirmar`),
+  priorizados por prioridad comercial y publicación más reciente. Nunca
+  se recomiendan y siempre van después de los lotes con fecha.
+- Los procesos que cierran en menos de 6 horas llevan la marca
+  «Urgente» y tienen un filtro en el panel. El generador los lista en
+  `urgent_for_human_decision`, para decisión humana, en lugar de
+  incluirlos.
+
+#### Primeros lotes propuestos (no ejecutados)
+
+Estado del panel el 28-11 a las 16:53:
+
+- 220 abiertos, 62 por confirmar, 960 en el histórico y 783 descartes;
+- 6 urgentes.
+
+Lote 1, inventario SECOP I:
+
+- Corrida `en01-xgcp5mgp`, modo cola de candidatos.
+- Hash
+  `00328aaf5905e7e68a44667bc155f7130c8b7e897bbdcaeda1499e71e85f0d1e`,
+  verificado con `--secop1-plan-only`.
+- Cinco constancias; ninguna tiene inventario ni intentos previos:
+
+  | Constancia | Cierre | Lugar | Objeto | Prioridad |
+  |---|---|---|---|---|
+  | 26-13-14853211 | 30-11 07:15 | Coyaima, Tolima | Apoyo logístico | B, revisable |
+  | 26-13-14853189 | 30-11 10:00 | Tumaco, Nariño | Equipos tecnológicos | A, bienes |
+  | 26-13-14853223 | 30-11 10:00 | Carurú, Vaupés | Equipos y mobiliario | B, bienes |
+  | 26-13-14853082 | 01-12 17:00 | Molagavita, Santander | Mobiliario de biblioteca | B, revisable |
+  | 26-13-14853125 | 31-12 17:00 | Acandí, Chocó | Apoyo logístico | B, revisable |
+
+- Presupuesto: 5 créditos como máximo y 360 s. Sin POST, descargas ni
+  feed.
+
+Lote 2, inventario SECOP II:
+
+- Corrida `en01-ifqy1v2y`.
+- Hash
+  `2c08b7ce421e1aa2442b8b71de54e127bde85467842fca4381c99aa0d65b0ebc`.
+- Procesos:
+  - CO1.NTC.11268185, 30-11 08:00, Fondo Financiero Distrital de Salud;
+  - CO1.NTC.11268779, 30-11 17:00, Dirección de Bienestar de la Policía
+    Nacional;
+  - CO1.NTC.11268822, 09-12 17:00, La Vega, Cundinamarca.
+- Presupuesto: unos 7 créditos, 25 como límite duro, y 300 s.
+- Advertencias detectadas al revisar el lote:
+  - CO1.NTC.11268779 es una «Solicitud de información a los
+    Proveedores», con presupuesto 0. No recibe ofertas.
+  - CO1.NTC.11268185 son reactivos de laboratorio («detectores de
+    crecimiento microbiano en muestras de alimentos»). La palabra
+    «alimentos» lo clasificó en alimentación.
+- Alternativa sin la solicitud de información: hash
+  `85d5a6c8a284b04fc6124f1e59fc763a3ff79b4d1c5bcdfbc8d5f009c0b7c41c`
+  (CO1.NTC.11268185 y CO1.NTC.11268822; unos 5 créditos, 21 como peor
+  caso, con el mismo límite).
+
+Pendiente menor: el generador no excluye la modalidad «Solicitud de
+información a los Proveedores». Es una regla general simple que se
+puede añadir si se autoriza.

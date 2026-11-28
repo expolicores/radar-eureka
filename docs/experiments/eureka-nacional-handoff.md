@@ -1673,3 +1673,28 @@ No hace falta el estudio previo.
   - 62 procesos con vigencia desconocida;
   - las identidades de los cinco controles MPNE manuales.
 - Detalle en el [informe](eureka-nacional-experience-spike.md#mvp-operativo-nacional-panel-revisiones-humanas-y-siguiente-lote-offline).
+
+### Cierre del MVP (28-11)
+
+- `28ec0c3`:
+  - actualización de hallazgos con versión y procedencia
+    (`eureka_nacional_findings_refresh.py`);
+  - pestaña «Vigencia por confirmar» y lotes propios para esos
+    procesos;
+  - marca de urgencia para cierres en menos de 6 horas;
+  - comando único `eureka_nacional.ps1` y guía
+    [de uso](eureka-nacional-uso.md).
+- Actualización: 69 hallazgos aplicados y 35 conservados por falta de
+  rector. Sólo un cambio favorable (Durania, por renuncia explícita).
+  Elías pierde la exigencia formal antigua, que venía de un desempate,
+  pero conserva la revisión humana.
+- Lotes urgentes propuestos, sin ejecutar:
+  - SECOP I `00328aaf5905e7e68a44667bc155f7130c8b7e897bbdcaeda1499e71e85f0d1e`
+    (en01-xgcp5mgp, 5 constancias, 5 créditos, 360 s);
+  - SECOP II `2c08b7ce421e1aa2442b8b71de54e127bde85467842fca4381c99aa0d65b0ebc`
+    (en01-ifqy1v2y, 3 procesos, 25 créditos como máximo, 300 s).
+    Incluye una solicitud de información (CO1.NTC.11268779). La
+    alternativa sin ella es
+    `85d5a6c8a284b04fc6124f1e59fc763a3ff79b4d1c5bcdfbc8d5f009c0b7c41c`.
+- Suite: 1090 pruebas aprobadas.
+- Detalle en el [informe](eureka-nacional-experience-spike.md#cierre-del-mvp-hallazgos-actualizados-vigencia-por-confirmar-y-primeros-lotes).
