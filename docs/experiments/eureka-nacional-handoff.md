@@ -1824,3 +1824,21 @@ No hace falta el estudio previo.
 - No se cambió nada.
 - El MVP queda disponible para operación manual con autorización
   expresa.
+
+## Integración aislada con el frontend de Regional
+
+- Rama local `integration/uca-nacional` (desde `main` `e58f45a`),
+  worktree `EUREKA INTEGRACION`. Commits `5337904` y `89a6089`, 6
+  archivos del frontend, todos aditivos. Sin fusionar a `main`.
+- Validado:
+  - navegación entre Regional y Nacional;
+  - aviso cuando el servicio nacional está apagado, sin afectar a
+    Regional;
+  - 0 peticiones externas;
+  - frontend con 212 pruebas; la intermitencia de `HumanReviewPage` es
+    preexistente en Regional sin cambios;
+  - backend de Regional idéntico a `main`.
+- Prueba: `http://localhost:5175/eureka/operations` con el servicio
+  nacional en 8010.
+- La integración definitiva en 5173 requiere autorización (ver el
+  procedimiento en el informe).

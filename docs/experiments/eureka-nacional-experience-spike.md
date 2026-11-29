@@ -8620,3 +8620,123 @@ Además, la API nacional debería estar activa. Mecanismo propuesto: una
 rama aparte desde la rama de Regional con sólo esos cambios aditivos,
 revisión y fusión con autorización expresa. Nada de esto se ha
 aplicado.
+
+## Integración aislada de la pestaña nacional en el frontend de Regional
+
+No se fusionó nada a `main`. `main` sigue en `e58f45a` y el checkpoint
+`eureka-mvp-v0.1` en `670b0c4`; el worktree de Regional
+(`COMPRAS PUBLICAS`) no se tocó.
+
+### Rama y worktree
+
+- Rama local `integration/uca-nacional`, creada desde `main`
+  (`e58f45a`). Worktree en `C:\Users\juank\Desktop\EUREKA INTEGRACION`.
+  Sin publicar en el remoto.
+- Commits:
+  - `5337904`: pestaña nacional, aditiva;
+  - `89a6089`: aviso inmediato cuando el servicio nacional está
+    apagado.
+- Archivos (todos del frontend; el backend de Regional no cambia):
+  - `frontend/src/App.tsx` (+3): import y rutas `/eureka/nacional` y
+    `/eureka/nacional/:identity`;
+  - `frontend/src/app/AppShell.tsx` (+5): entrada del menú «UCa
+    Nacional sin experiencia»;
+  - `frontend/vite.config.ts` (+1 −1): proxy `/api/nacional` →
+    `127.0.0.1:8010` antes de `/api` → `localhost:8000`, que no cambia;
+  - `frontend/src/features/nacional/` (nuevo): `NacionalPage.tsx`,
+    `nacionalApi.ts` y `NacionalPage.test.tsx`.
+- Los datos y las operaciones siguen separados. Regional usa su API
+  (8000) y su base de datos; Nacional, su servicio local (8010) con
+  `panel.json` y el registro JSON de revisiones. Ninguna página de
+  Regional llama al servicio nacional.
+
+### Seguridad y autonomía
+
+- La pestaña sólo hace GET a `/api/nacional/*`, más dos POST
+  explícitos: el registro de una revisión y la regeneración offline
+  del panel.
+- El servicio nacional no contiene clientes de proveedor; las pruebas
+  lo verifican.
+- Ningún botón de la pestaña lanza búsquedas, inventarios ni descargas.
+- Si el servicio nacional está apagado, la pestaña muestra «Servicio
+  nacional no disponible» con «Reintentar», sin reintentos automáticos.
+  Regional funciona igual.
+
+### Pruebas
+
+- Frontend en el worktree de integración:
+  - `tsc` y ESLint limpios en todo el frontend;
+  - Vitest: 212 pruebas (208 de Regional y 4 nacionales).
+- La prueba de Regional `HumanReviewPage › refreshes actual membership
+  after cleanup` es intermitente:
+  - falla 1 de cada 3 veces también en la copia **sin cambios** de
+    Regional (208 pruebas);
+  - sin las pruebas nacionales, fallan intermitentemente esa y otras
+    dos de Regional (`InvestigationChat`, `LicitacionesPage`);
+  - es sensibilidad a tiempos bajo carga, preexistente.
+  - La prueba nacional de «servicio apagado» se ajustó para no ocupar
+    segundos (sin reintento automático).
+- Backend de Regional en el worktree de integración (idéntico a
+  `main`): 1.754 aprobadas, 1 omitida y 7 fallidas. Las 7 son de
+  `main` en ese entorno, que no tiene `.env` ni configuración Foundry:
+  el asistente, la CLI de notificaciones y `test_env_example`. Ninguna
+  relacionada con la pestaña.
+- Backend nacional: 1.143 aprobadas.
+- Prueba visual y funcional (Edge headless con perfil temporal, sobre
+  `http://localhost:5175`):
+  - navegación Operación → UCa Nacional → Merecen Revisión;
+  - con el servicio nacional activo: favorables primero, filtro de
+    prioridad, Carurú con «Exige experiencia — revisión humana»;
+  - con el servicio nacional apagado: aviso en la pestaña, y Operación
+    y Merecen Revisión cargan igual;
+  - **0 peticiones externas.** Las páginas de Regional sólo llamaron a
+    su API (`/api/operations/status`, `/api/eureka/revision`). La API de
+    Regional (8000) no estaba activa, así que muestran su mensaje
+    habitual de no disponibilidad, igual que en `main`.
+- Revisiones: la pestaña registra en el JSON nacional (`/api/nacional`,
+  con cabecera propia). Las pruebas lo verifican con un registro
+  temporal, sin tocar la evaluación de Regional
+  (`/api/eureka/revision`, base de datos).
+
+### Cómo abrir la interfaz integrada de prueba
+
+1. Servicio nacional: `eureka_nacional.ps1 interfaz`, o sólo la API
+   con `eureka_nacional_api.py --port 8010`.
+2. Frontend de integración: en `EUREKA INTEGRACION\frontend`, ejecutar
+   `npx vite --port 5175 --strictPort`.
+3. Abrir `http://localhost:5175/eureka/operations`. Para ver los datos
+   de Regional, su API (8000) debe estar activa como de costumbre.
+
+### Procedimiento propuesto para la integración definitiva (requiere autorización)
+
+1. Revisar `git diff main..integration/uca-nacional`: 6 archivos, todos
+   aditivos.
+2. Marcar un punto de retorno (por ejemplo, la etiqueta
+   `eureka-pre-uca-nacional` sobre `main`). Se conserva
+   `eureka-mvp-v0.1`.
+3. Fusionar con `--ff-only` a `main`: es avance rápido porque la rama
+   sale de `main`.
+4. El puerto 5173 sirve el worktree de Regional en su rama de trabajo
+   actual (`feat/secop1-document-ingestion`, con cambios sin confirmar
+   en el backend). Para ver allí la pestaña, hay que incorporar esos
+   dos commits también a esa rama (merge de `main` o cherry-pick).
+   El frontend de esa rama es idéntico a `main`, así que no se esperan
+   conflictos, y no toca los cambios sin confirmar del backend.
+5. Reiniciar el servidor de 5173 para que lea el nuevo
+   `vite.config.ts`.
+6. Para revertir: `git revert` del merge, o volver a la etiqueta.
+
+### Riesgos detectados
+
+- El proxy `/api/nacional` debe ir antes de `/api`, así está
+  configurado. Sólo aplica al servidor de desarrollo de Vite. Si algún
+  día Regional se sirve compilado, su servidor web necesitaría la misma
+  regla.
+- Regional se ejecuta con cambios sin confirmar en su rama de trabajo.
+  La integración en 5173 debe hacerse sin tocar esos cambios (sólo
+  archivos del frontend).
+- Pruebas intermitentes preexistentes en el frontend de Regional, y
+  pruebas de backend de `main` que dependen del entorno.
+- Los worktrees nacional y de integración usan `node_modules` de
+  Regional por enlace local. Es sólo de lectura y está fuera del
+  control de versiones.
