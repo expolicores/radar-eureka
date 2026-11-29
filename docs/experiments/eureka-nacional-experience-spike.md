@@ -8285,3 +8285,88 @@ Suite: 1113 pruebas aprobadas y 11 omitidas.
 - Siguiente objetivo: validar la operación recurrente nacional y la
   actualización de oportunidades. No se profundizará en expedientes
   individuales.
+
+### Primer ciclo nacional de actualización (28-11, 21:27)
+
+Única búsqueda autorizada: `--exploratory --discovery-only
+--include-secop1 --processes 15 --discovery-pages 18 --recent-days 2`.
+Cobertura nacional, perfil comercial v4, 30 créditos y 360 s como
+máximo.
+
+#### Intentos
+
+| Corrida | Resultado | Créditos | Páginas del feed |
+|---|---|---|---|
+| `en01-xhvrxxhx` | `session_expired` en la primera petición de listado: la configuración de usuario respondió, el POST no. El preflight decía sesión válida | 2 | 0 |
+| `en01-fc0ym11h` | Igual, tras recargar la pestaña | 2 | 0 |
+| `en01-w97o317u` | Tras cerrar y relanzar el Edge dedicado y paginar a mano el listado: `discovery_completed` | 9 | 7 |
+
+- Total del ciclo: 13 créditos.
+- Lección operativa: el preflight pasivo puede dar sesión válida aunque
+  la pestaña de Contratos tenga un token caducado. Relanzar el Edge
+  dedicado y paginar a mano antes de la búsqueda resolvió el problema.
+
+#### Medición de la corrida válida (`en01-w97o317u`)
+
+- 7 páginas, 210 avisos, 9 créditos de 30 y 19 s.
+- Parada temprana `window_start_reached`: la página 7 tenía sus 30
+  fechas anteriores a la ventana; las páginas 5 y 6 tenían 2 y 5.
+- Ventana pedida: 26-11 21:27 → 28-11 21:27.
+- Publicaciones recibidas: del 26-11 (50, casi todas con fecha sin
+  hora) al **27-11 18:25** (160).
+- **Cobertura real: unas 21 horas** (26-11 21:27 → 27-11 18:25).
+  **El tramo 27-11 18:25 → 28-11 21:27 (unas 27 horas) no tiene
+  registros en el feed.** La ventana de 48 horas **no quedó cubierta**.
+  El último aviso del feed es el mismo que en el piloto del 27-11
+  (`en01-2fxt0cm7`).
+- **0 identidades nuevas** de 210: todas ya estaban en corridas
+  anteriores.
+- Clasificación de los 210:
+  - 45 elegibles comercialmente (31 SECOP II y 14 SECOP I; 37 abiertos
+    y 8 con vigencia desconocida);
+  - 41 procedimientos preparatorios (solicitudes de información);
+  - 65 fuera del perfil, 37 fuera de la ventana de publicación y 18 de
+    servicio principal.
+- 20 seleccionados y 25 pendientes por cupo; ninguno nuevo.
+- Elegibles de la corrida con cierre en las próximas 24 horas: 0. Entre
+  24 y 48 horas: 4.
+- Panel actualizado sin duplicados: 2.025 identidades, 203 abiertos, 42
+  por confirmar, 969 en el histórico y 811 descartes. «Requieren
+  atención»: 30. Urgentes: 1. Abiertos con cierre entre 24 y 48 horas:
+  49.
+- La cola no creció. Siguen 21 lotes propuestos (10 SECOP II con fecha,
+  3 SECOP I y 8 por confirmar). Recomendados:
+  - SECOP I `326bbb36b30c1c6229a8aa3f39a91b6648aeb8586d86bd68b3eb595bcb7b15c6`
+    (en01-2fxt0cm7, 5 constancias, primer cierre el 30-11 a las 08:00);
+  - SECOP II `5e2bff902d2a8886d43d23a3445f0cbea47410597a53e1edc29d31006d3f609b`
+    (en01-hsxjhqpg, 8 procesos, desde el 30-11 a las 08:30).
+
+  No se ejecutaron.
+
+#### Evaluación de la frecuencia diaria
+
+- **Volumen y costo:**
+  - un día hábil completo trajo unos 160 avisos del perfil, es decir,
+    unas 6 páginas;
+  - 48 horas equivalen a unas 11 a 13 páginas, dentro del tope de 18;
+  - un lunes con ventana de 72 a 96 horas (viernes a domingo) cabe en
+    unas 10 a 14 páginas;
+  - el costo esperado es de 2 a 20 créditos por corrida, dentro de 30.
+  - El tope de 18 páginas y 30 créditos es suficiente y sostenible.
+- **El límite real es la frescura del feed.** El 28-11 a las 21:27 el
+  aviso más reciente era del 27-11 a las 18:25, más de 27 horas de
+  atraso. Una búsqueda diaria a las 16:30 no vería las publicaciones
+  del mismo día si el retraso se repite, y no serviría para detectar
+  cierres tempranos del día siguiente.
+- Antes de programar, propongo medir la frescura:
+  - una o dos búsquedas de solo descubrimiento autorizadas en horas
+    distintas (por ejemplo, 07:30 y 16:30), registrando el aviso más
+    reciente;
+  - o confirmar con Licitaciones.info el horario de actualización del
+    perfil.
+- Según el resultado:
+  - si el feed se actualiza de madrugada, conviene una corrida diaria
+    temprano (07:00 a 08:00) con ventana de 48 horas, y de 96 horas los
+    lunes;
+  - si se actualiza durante el día, conviene la de las 16:30.
+- No se programó nada.

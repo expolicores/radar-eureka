@@ -1783,3 +1783,16 @@ No hace falta el estudio previo.
   inciertos y visibles en «Requieren atención», sin recursos adicionales
   hasta una revisión humana. El anexo de Los Patios no se autorizó.
   Siguiente objetivo: operación recurrente nacional.
+
+### Primer ciclo nacional (28-11, 21:27)
+
+- Dos intentos fallaron con `session_expired` (2 créditos cada uno). Se
+  resolvió relanzando el Edge dedicado y paginando a mano.
+- Corrida válida `en01-w97o317u`: 7 páginas, 9 créditos, 19 s y parada
+  `window_start_reached`.
+- **Ventana de 48 horas no cubierta:** el feed termina el 27-11 a las
+  18:25, así que faltan unas 27 horas. 0 identidades nuevas de 210.
+- Panel sin duplicados; cola sin crecimiento; 21 lotes propuestos, sin
+  ejecutar.
+- Frecuencia: 18 páginas y 30 créditos bastan, pero la frescura del
+  feed limita. Hay que medirla antes de programar la hora diaria.
