@@ -312,3 +312,45 @@ it("uses the most recent first order by default and keeps the closing-date optio
     expect(last.searchParams.get("sort")).toBe("deadline");
   });
 });
+
+it("shows old pending documents only on request and updates the view counts", async () => {
+  const oldPending = {
+    ...fresh,
+    key: "old-pending",
+    first_seen_at: "2026-11-26T23:59-05:00",
+    new_in_latest_run: false,
+  };
+  const fetchMock = mockApi((url) => {
+    const hidden = url.searchParams.get("hide_old_document_pending") === "true";
+    if (url.pathname === "/api/nacional/summary")
+      return { ...summary, views: { ...summary.views, open: hidden ? 2 : 3 } };
+    if (url.pathname === "/api/nacional/processes") {
+      const items = hidden ? [fresh, durania] : [fresh, oldPending, durania];
+      return { items, total: items.length, page: 1, page_size: 25 };
+    }
+    return undefined;
+  });
+  renderWithProviders(<App />, { route: "/eureka/nacional?view=open&page=2" });
+  const toggle = screen.getByRole("checkbox", { name: "Mostrar pendientes documentales antiguos" });
+  expect(toggle).not.toBeChecked();
+  expect(await screen.findByRole("link", { name: fresh.key })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: durania.key })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: oldPending.key })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Abiertos (2)" })).toBeInTheDocument();
+
+  await userEvent.click(toggle);
+  expect(await screen.findByRole("link", { name: oldPending.key })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Abiertos (3)" })).toBeInTheDocument();
+  const lastListRequest = fetchMock.mock.calls
+    .map(([request]) => new URL(request.url))
+    .filter((url) => url.pathname === "/api/nacional/processes")
+    .at(-1)!;
+  expect(lastListRequest.searchParams.get("page")).toBe("1");
+
+  await userEvent.click(toggle);
+  await waitFor(() =>
+    expect(screen.queryByRole("link", { name: oldPending.key })).not.toBeInTheDocument(),
+  );
+  expect(screen.getByRole("link", { name: fresh.key })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: durania.key })).toBeInTheDocument();
+});
