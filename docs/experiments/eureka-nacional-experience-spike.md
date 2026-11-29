@@ -8466,3 +8466,41 @@ Los de cierre temprano con bienes claros:
 - Costo esperado: unas 6 a 10 páginas, es decir, 8 a 12 créditos.
 
 Suite: 1132 pruebas aprobadas y 11 omitidas.
+
+## Cierre del MVP nacional (28-11-2026)
+
+La búsqueda propuesta para el lunes 30-11 a las 07:30 queda **revocada**
+por el titular. No se ejecutó ni se programó ninguna otra.
+
+### Verificación temporal (offline y de solo lectura)
+
+| Aspecto | Eureka Regional | Eureka Nacional |
+|---|---|---|
+| Ventana predeterminada | **7 días**: `DEFAULT_RECENT_DAYS = 7` en `licitaciones_freshness.py` y `default_recent_days: 7` en `licitaciones_search_plan.v1.json`. La aplicación (`licitaciones_cdp/adapters.py` y `services.py`) fija `recent_days=7` en el código | **30 días**: `--recent-days` con `default=30` (1 a 60) en `eureka_nacional_en01.py`. Las 48 horas se aplicaron pasando `--recent-days 2` en todas las búsquedas nacionales |
+| Instante de cálculo | Reloj de la ejecución, `datetime.now()` en Bogotá, congelado al inicio. Antigüedad = ahora − publicación; reciente si 0 ≤ antigüedad ≤ días, con límite inclusivo. Las fechas sin zona se leen como hora de Bogotá | Igual: misma función de frescura y `cutoff` = instante de inicio de la ejecución (Bogotá), registrado en `processes.json` |
+| Configurable por ejecución | En el script CLI, sí (`--recent-days`, o `default_recent_days` del plan). En la aplicación, no (7 fijo) | Sí (`--recent-days`) |
+| Ventana solicitada frente a cobertura | La paginación la define el plan (consultas y páginas máximas). No hay parada al alcanzar el inicio de la ventana; la cobertura es la que alcancen las páginas leídas | La ventana solicitada es [inicio − días, inicio]. La cobertura real se registra aparte (`coverage`): si la paginación alcanzó el inicio (`window_start_reached`), los avisos más antiguo y más reciente observados y las horas sin avisos, sin afirmar retraso del proveedor |
+
+Último ejemplo (`en01-w97o317u`): solicitada 26-11 21:27 → 28-11 21:27;
+observada 26-11 00:00 → 27-11 18:25; 27 horas sin avisos (viernes por
+la tarde → sábado), sin evidencia de retraso del proveedor.
+
+Por instrucción del titular no se cambió nada:
+
+- Nacional usa la ventana móvil de 48 horas cuando se ejecuta con
+  `--recent-days 2`, como en toda la operación documentada.
+- El valor predeterminado del script es 30 días, así que el parámetro
+  debe indicarse explícitamente.
+- Eureka Regional no se modificó.
+
+### Estado final
+
+- El MVP de Eureka Nacional queda **cerrado y disponible para operación
+  manual**, cuando el titular lo decida y con autorización expresa para
+  cada búsqueda o adquisición real.
+- Uso diario documentado en [eureka-nacional-uso.md](eureka-nacional-uso.md):
+  - panel con «Requieren atención»;
+  - revisiones humanas por comando;
+  - propuesta de lotes con hash;
+  - pasos previos y verificación de sesión.
+- Sin búsquedas programadas ni pendientes.

@@ -1810,3 +1810,17 @@ No hace falta el estudio previo.
 - Lunes 30-11: 32 candidatos sin revisar. Propuesta de búsqueda a las
   07:30 con `--recent-days 3`, pendiente de autorización.
 - Suite: 1132 pruebas aprobadas.
+
+## MVP nacional cerrado (28-11-2026)
+
+- Búsqueda del lunes 30-11 revocada. No hay nada programado.
+- Ventanas temporales:
+  - **Regional**: 7 días por defecto (en la aplicación, fijo en 7).
+  - **Nacional**: 30 días por defecto; las 48 horas se aplican con
+    `--recent-days 2`, que debe pasarse explícitamente.
+  - Ambas se calculan desde el instante de inicio de la ejecución, en
+    hora de Bogotá. Nacional registra aparte la cobertura real
+    alcanzada.
+- No se cambió nada.
+- El MVP queda disponible para operación manual con autorización
+  expresa.
