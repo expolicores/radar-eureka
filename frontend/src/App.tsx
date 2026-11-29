@@ -17,6 +17,7 @@ import { OperationsPage } from "./features/operations/OperationsPage";
 import { LicitacionesPage } from "./features/licitaciones/LicitacionesPage";
 import { AssistantPage } from "./features/assistant/AssistantPage";
 import { ResearchPage } from "./features/research/ResearchPage";
+import { NacionalPage } from "./features/nacional/NacionalPage";
 
 export function App() {
   return (
@@ -36,6 +37,8 @@ export function App() {
         <Route path="/eureka/notifications" element={<EurekaNotificationsPage />} />
         <Route path="/eureka/operations" element={<OperationsPage />} />
         <Route path="/eureka/licitaciones" element={<LicitacionesPage />} />
+        <Route path="/eureka/nacional" element={<NacionalPage />} />
+        <Route path="/eureka/nacional/:identity" element={<NacionalPage />} />
         <Route path="/eureka/:opportunityId" element={<EurekaDetailPage />} />
         <Route path="/senales" element={<ResearchPage view="signals" />} />
         <Route path="/senales/:code" element={<SignalDetailPage />} />

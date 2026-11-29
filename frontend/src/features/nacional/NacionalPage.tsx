@@ -1,0 +1,593 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useParams, useSearchParams } from "react-router";
+import { Badge, type BadgeTone } from "../../components/Badge";
+import { Pagination } from "../../components/Pagination";
+import { formatBogotaNumericDateTime } from "../../lib/format";
+import { money } from "../eureka/types";
+import {
+  nacionalApi,
+  type ProcessDetail,
+  type ProcessSummary,
+  type ReviewInput,
+} from "./nacionalApi";
+
+/** Grupos visibles: la revisión humana va primero y nunca cambia el estado formal. */
+const groupLabels: Record<string, string> = {
+  human_favorable: "Favorable — revisión humana",
+  confirmed: "Experiencia no exigida (confirmado)",
+  priority_review: "Prioritario para revisión",
+  uncertain: "Con incertidumbre",
+  not_analyzed: "Sin análisis documental",
+  experience_indications: "Indicios de experiencia exigida",
+  experience_required: "Experiencia exigida",
+  human_requirement: "Exige experiencia — revisión humana",
+};
+const groupTones: Record<string, BadgeTone> = {
+  human_favorable: "good",
+  confirmed: "good",
+  priority_review: "info",
+  uncertain: "review",
+  not_analyzed: "neutral",
+  experience_indications: "serious",
+  experience_required: "critical",
+  human_requirement: "critical",
+};
+const views: Record<string, string> = {
+  attention: "Requieren atención",
+  open: "Abiertos",
+  validity_review: "Vigencia por confirmar",
+  history: "Histórico",
+  excluded: "Descartes",
+};
+const formalLabels: Record<string, string> = {
+  no_experience_required: "No exige experiencia",
+  experience_required: "Exige experiencia",
+  experience_ambiguous: "Ambiguo",
+  not_resolved: "No resuelto",
+};
+const documentLabels: Record<string, string> = {
+  sin_inventario: "Sin inventario",
+  inventario_incompleto: "Inventario incompleto",
+  rector_pendiente: "Rector pendiente",
+  sin_rector_identificado: "Sin rector identificado",
+  bloqueado_por_tamano: "Bloqueado por tamaño",
+  analizado: "Analizado",
+  analizado_parcial: "Lectura parcial",
+};
+const experienceLabels: Record<string, string> = {
+  no_experience_requirement_found: "No exige experiencia",
+  experience_requirement_found: "Exige experiencia",
+  undetermined: "Sin determinar",
+};
+const commercialLabels: Record<string, string> = {
+  interesting: "Interesante",
+  not_interesting: "No interesante",
+  pending: "Pendiente",
+};
+const sorts: Record<string, string> = {
+  priority: "Hallazgo y cierre",
+  deadline: "Cierre más próximo",
+  amount_desc: "Presupuesto mayor",
+  amount_asc: "Presupuesto menor",
+  published_desc: "Publicación reciente",
+};
+
+const when = (value?: string | null) =>
+  value
+    ? formatBogotaNumericDateTime(/(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? value : `${value}-05:00`)
+    : "Sin fecha";
+
+function GroupBadge({ group, urgent }: { group: string; urgent?: boolean }) {
+  return (
+    <>
+      <Badge tone={groupTones[group] ?? "neutral"}>{groupLabels[group] ?? group}</Badge>
+      {urgent && <Badge tone="critical">Urgente</Badge>}
+    </>
+  );
+}
+
+function humanText(row: ProcessSummary) {
+  const parts = [
+    row.human.experience ? experienceLabels[row.human.experience] : "",
+    row.human.commercial ? commercialLabels[row.human.commercial] : "",
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "Sin revisión";
+}
+
+function SecopLink({ url }: { url?: string | null }) {
+  return url && /^https?:\/\//i.test(url) ? (
+    <a href={url} target="_blank" rel="noopener noreferrer">
+      Abrir expediente SECOP
+    </a>
+  ) : (
+    <span className="small">Expediente no disponible</span>
+  );
+}
+
+function ReviewForm({ process }: { process: ProcessDetail }) {
+  const client = useQueryClient();
+  const [form, setForm] = useState<ReviewInput>({ experience: "", commercial: "", note: "" });
+  const [evidence, setEvidence] = useState("");
+  const save = useMutation({
+    mutationFn: () =>
+      nacionalApi.review(process.key, {
+        ...form,
+        evidence: evidence ? [evidence] : [],
+      }),
+    onSuccess: () => {
+      setForm({ experience: "", commercial: "", note: "" });
+      setEvidence("");
+      void client.invalidateQueries({ queryKey: ["nacional"] });
+    },
+  });
+  return (
+    <form
+      className="card"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.mutate();
+      }}
+    >
+      <h2>Registrar revisión humana</h2>
+      <p className="small">
+        Se agrega al registro nacional y conserva el historial. No cambia el estado formal del
+        clasificador, los hallazgos ni el MPNE.
+      </p>
+      <div className="filters">
+        <label>
+          Conclusión sobre experiencia
+          <select
+            value={form.experience}
+            onChange={(e) => setForm({ ...form, experience: e.target.value })}
+          >
+            <option value="">Sin cambio</option>
+            <option value="no_requirement">No exige experiencia</option>
+            <option value="requirement">Exige experiencia</option>
+            <option value="undetermined">Sin determinar</option>
+          </select>
+        </label>
+        <label>
+          Valoración comercial
+          <select
+            value={form.commercial}
+            onChange={(e) => setForm({ ...form, commercial: e.target.value })}
+          >
+            <option value="">Sin cambio</option>
+            <option value="interesting">Interesante</option>
+            <option value="not_interesting">No interesante</option>
+            <option value="pending">Pendiente</option>
+          </select>
+        </label>
+        <label>
+          Fecha
+          <input
+            type="date"
+            value={form.date ?? ""}
+            onChange={(e) => setForm({ ...form, date: e.target.value })}
+          />
+        </label>
+      </div>
+      <label>
+        Observación
+        <textarea
+          rows={3}
+          maxLength={5000}
+          value={form.note}
+          onChange={(e) => setForm({ ...form, note: e.target.value })}
+        />
+      </label>
+      <label>
+        Evidencia (documento y página)
+        <input value={evidence} onChange={(e) => setEvidence(e.target.value)} />
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={!!form.supersede}
+          onChange={(e) => setForm({ ...form, supersede: e.target.checked })}
+        />{" "}
+        Reemplazar una revisión anterior distinta (queda en el historial)
+      </label>
+      <button
+        className="btn primary"
+        disabled={save.isPending || (!form.experience && !form.commercial)}
+      >
+        Guardar revisión
+      </button>
+      {save.isSuccess && <p role="status">Revisión registrada</p>}
+      {save.isError && <p role="alert">{save.error.message}</p>}
+    </form>
+  );
+}
+
+function Detail({ identity }: { identity: string }) {
+  const query = useQuery({
+    queryKey: ["nacional", "detail", identity],
+    queryFn: () => nacionalApi.process(identity),
+  });
+  if (query.isPending) return <p role="status">Cargando proceso…</p>;
+  if (query.isError)
+    return (
+      <p role="alert">
+        No fue posible cargar el proceso. <Link to="/eureka/nacional">Volver</Link>
+      </p>
+    );
+  const p = query.data;
+  const a = p.analysis;
+  const rectors = p.documents.filter((d) => d.role === "primary" || d.role_hint === "primary");
+  return (
+    <section>
+      <Link to="/eureka/nacional">← UCa Nacional sin experiencia</Link>
+      <h1>{p.key}</h1>
+      <p>
+        <GroupBadge group={p.group} urgent={p.urgent} />{" "}
+        {p.mpne_control && <Badge tone="info">Control MPNE</Badge>}
+      </p>
+      <p>
+        {p.entity_name} · {[p.municipality, p.department].filter(Boolean).join(", ")}
+      </p>
+      <p style={{ whiteSpace: "pre-wrap" }}>{p.object}</p>
+      <p>
+        {money(p.amount)} · {p.modality ?? "Modalidad no informada"} · Cierre: {when(p.deadline_at)}{" "}
+        (Bogotá) · {views[p.view] ?? p.view}
+      </p>
+      <SecopLink url={p.url} />
+      {p.attention && (
+        <article className="card">
+          <h2>Por qué revisarlo</h2>
+          <p>
+            <strong>{p.attention.signal}</strong> · {p.attention.reason}
+          </p>
+          {p.attention.clauses.map((c, i) => (
+            <blockquote key={i}>
+              p. {c.page ?? "?"} · {c.text}
+            </blockquote>
+          ))}
+          {!!p.attention.missing_documents.length && (
+            <p>Documentos faltantes: {p.attention.missing_documents.join(", ")}</p>
+          )}
+        </article>
+      )}
+      <article className="card">
+        <h2>Conclusión del clasificador</h2>
+        <p>
+          Estado formal: {a?.status ? (formalLabels[a.status] ?? a.status) : "Sin análisis"}
+          {a?.reason ? ` (${a.reason})` : ""} · Hallazgo:{" "}
+          {a?.finding ? (groupLabels[a.finding] ?? a.finding) : "—"}
+          {a?.finding_derived ? " (derivado)" : ""}
+        </p>
+        <p className="small">
+          {a?.method ?? ""} {a?.file ? `· ${a.file}` : ""}{" "}
+          {a?.refresh ? `· actualización: ${a.refresh.decision}` : ""}
+        </p>
+        {a?.primary_coverage?.map((c) => (
+          <p key={c.document}>
+            Rector leído: {c.document} · {c.seen} de {c.total} páginas
+          </p>
+        ))}
+        {a?.waivers?.map((w, i) => (
+          <blockquote key={`w${i}`}>
+            Declaración favorable p. {w.page}: {w.excerpt}
+          </blockquote>
+        ))}
+        {a?.indications?.map((w, i) => (
+          <blockquote key={`i${i}`}>
+            Indicio p. {w.page}: {w.excerpt}
+          </blockquote>
+        ))}
+        {p.analysis_previous && (
+          <p className="small">
+            Resultado anterior: {p.analysis_previous.status} ·{" "}
+            {groupLabels[p.analysis_previous.finding ?? ""] ?? p.analysis_previous.finding}
+          </p>
+        )}
+      </article>
+      <article className="card">
+        <h2>Comercial y procedimiento</h2>
+        <p>
+          Categoría: {p.commercial.category ?? p.commercial.exclusion ?? "—"} · Prioridad{" "}
+          {p.commercial.priority ?? "—"} · {p.commercial.confidence ?? ""}
+        </p>
+        <p>
+          Naturaleza: {p.procedure?.nature ?? "—"}
+          {p.procedure?.reason ? ` · ${p.procedure.reason}` : ""} · Estado del proveedor:{" "}
+          {p.provider_status ?? "—"}
+        </p>
+        <p>
+          Documentos: {documentLabels[p.documents_status] ?? p.documents_status}
+          {rectors.map((d) => (
+            <span key={d.document_id}>
+              {" "}
+              · Rector «{d.name}»{" "}
+              {d.held ? "descargado" : d.size_blocked ? "bloqueado por tamaño" : "pendiente"}
+              {d.displayed_size ? ` (${d.displayed_size})` : ""}
+            </span>
+          ))}
+        </p>
+        <p className="small">
+          Corridas: {p.runs.map((r) => r.run).join(", ")} · Origen:{" "}
+          {p.origin === "manual_import" ? "importación manual" : "descubrimiento"}
+        </p>
+      </article>
+      <article className="card">
+        <h2>Revisiones humanas ({p.human_reviews.length})</h2>
+        {p.human_reviews.length === 0 && <p>Sin revisiones registradas.</p>}
+        {p.human_reviews.map((r, i) => (
+          <p key={r.review_id ?? i}>
+            {r.recorded_on} · {r.reviewer} · {r.observation ? experienceLabels[r.observation] : "—"}{" "}
+            · {r.commercial_assessment ? commercialLabels[r.commercial_assessment] : "—"}
+            {r.note ? ` · ${r.note}` : ""}
+          </p>
+        ))}
+      </article>
+      <ReviewForm key={p.key} process={p} />
+    </section>
+  );
+}
+
+function NextLotCard() {
+  const query = useQuery({ queryKey: ["nacional", "next-lot"], queryFn: nacionalApi.nextLot });
+  if (!query.data?.available) return null;
+  const recommended = query.data.lots.filter((lot) => lot.recommended);
+  return (
+    <details className="card">
+      <summary>Propuesta de siguiente lote ({query.data.lots.length} lotes, no se ejecuta)</summary>
+      <p className="small">
+        Generada sin conexión. Cada lote requiere autorización expresa antes de cualquier operación.
+      </p>
+      {recommended.map((lot) => (
+        <p key={lot.batch_sha256}>
+          {lot.kind} · {lot.source_run} · {lot.items.length} procesos ·{" "}
+          <code>{lot.batch_sha256}</code>
+        </p>
+      ))}
+    </details>
+  );
+}
+
+function List() {
+  const [params, setParams] = useSearchParams();
+  const client = useQueryClient();
+  const view = params.get("view") ?? "attention";
+  const page = Math.max(1, Number(params.get("page")) || 1);
+  const [text, setText] = useState(params.get("q") ?? "");
+  const search = new URLSearchParams(params);
+  search.set("view", view);
+  search.set("page", String(page));
+  const summary = useQuery({
+    queryKey: ["nacional", "summary"],
+    queryFn: nacionalApi.summary,
+    retry: 1,
+  });
+  const query = useQuery({
+    queryKey: ["nacional", "list", search.toString()],
+    queryFn: () => nacionalApi.processes(search),
+    enabled: !summary.isError,
+    retry: 1,
+  });
+  const refresh = useMutation({
+    mutationFn: nacionalApi.refresh,
+    onSuccess: () => void client.invalidateQueries({ queryKey: ["nacional"] }),
+  });
+  const change = (key: string, value: string) =>
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      if (value) next.set(key, value);
+      else next.delete(key);
+      next.delete("page");
+      return next;
+    });
+  const options = summary.data?.options ?? {};
+  const select = (key: string, title: string, values: Record<string, string>) => (
+    <label>
+      {title}
+      <select value={params.get(key) ?? ""} onChange={(e) => change(key, e.target.value)}>
+        <option value="">Todos</option>
+        {Object.entries(values).map(([v, t]) => (
+          <option key={v} value={v}>
+            {t}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  return (
+    <section>
+      <h1>UCa Nacional sin experiencia</h1>
+      <p className="sub">
+        Procesos nacionales SECOP I y II consolidados por identidad real. Solo datos almacenados:
+        abrir, filtrar o ver un detalle no consulta Licitaciones.info ni descarga documentos. El
+        estado formal del clasificador, el hallazgo y la revisión humana se muestran por separado.
+      </p>
+      {summary.isError && (
+        <div className="card" role="alert">
+          <h2>Servicio nacional no disponible</h2>
+          <p>
+            La API nacional local (puerto 8010) no responde. Esta pestaña muestra los datos de
+            Eureka Nacional sólo cuando ese servicio está activo; el resto de Radar sigue
+            funcionando con normalidad.
+          </p>
+          <p className="small">
+            Para iniciarlo: <code>eureka_nacional.ps1 interfaz</code> en el worktree de Eureka
+            Nacional.
+          </p>
+          <button className="btn" onClick={() => void summary.refetch()}>
+            Reintentar
+          </button>
+        </div>
+      )}
+      {summary.data && (
+        <p className="small">
+          Panel generado para {summary.data.generated_for ?? "—"} · {summary.data.records} procesos
+          · {summary.data.runs} corridas · perfil comercial {summary.data.commercial_profile}{" "}
+          <button
+            className="btn sm"
+            disabled={refresh.isPending || summary.data.refreshing}
+            onClick={() => refresh.mutate()}
+          >
+            {summary.data.refreshing ? "Regenerando…" : "Regenerar panel (sin conexión)"}
+          </button>
+        </p>
+      )}
+      <nav className="filters" aria-label="Vistas">
+        {Object.entries(views).map(([key, title]) => (
+          <button
+            key={key}
+            className={`btn sm${key === view ? " primary" : ""}`}
+            aria-pressed={key === view}
+            onClick={() => change("view", key === "attention" ? "" : key)}
+          >
+            {title} ({summary.data?.views[key] ?? "…"})
+          </button>
+        ))}
+      </nav>
+      <form
+        className="filters eureka-filters"
+        onSubmit={(e) => {
+          e.preventDefault();
+          change("q", text);
+        }}
+      >
+        <label>
+          Buscar
+          <input
+            className="search"
+            value={text}
+            placeholder="Entidad, objeto o identidad SECOP"
+            onChange={(e) => setText(e.target.value)}
+          />
+        </label>
+        {select(
+          "group",
+          "Hallazgo",
+          Object.fromEntries((options.group ?? []).map((g) => [g, groupLabels[g] ?? g])),
+        )}
+        {select(
+          "department",
+          "Departamento",
+          Object.fromEntries((options.department ?? []).map((d) => [d, d])),
+        )}
+        {select(
+          "category",
+          "Categoría",
+          Object.fromEntries((options.category ?? []).map((c) => [c, c])),
+        )}
+        {select("priority", "Prioridad", { A: "A", B: "B" })}
+        {select("review", "Revisión humana", {
+          none: "Sin revisar",
+          any: "Revisados",
+          interesting: "Interesantes",
+          not_interesting: "No interesantes",
+          pending: "Pendientes",
+        })}
+        {select(
+          "documents",
+          "Documentos",
+          Object.fromEntries((options.documents ?? []).map((d) => [d, documentLabels[d] ?? d])),
+        )}
+        {select("source", "Fuente", { secop2: "SECOP II", secop1: "SECOP I", other: "Otras" })}
+        {select("sort", "Orden", sorts)}
+        <label>
+          <input
+            type="checkbox"
+            checked={params.get("urgent") === "true"}
+            onChange={(e) => change("urgent", e.target.checked ? "true" : "")}
+          />{" "}
+          Solo urgentes (&lt; 6 h)
+        </label>
+        <button className="btn">Buscar</button>
+      </form>
+      <NextLotCard />
+      {query.isPending ? (
+        <p role="status">Cargando procesos…</p>
+      ) : query.isError ? (
+        <div role="alert">
+          No fue posible cargar los procesos nacionales. Verifique que la API nacional local esté
+          activa.{" "}
+          <button className="btn" onClick={() => void query.refetch()}>
+            Reintentar
+          </button>
+        </div>
+      ) : !query.data.items.length ? (
+        <p role="status">No hay procesos con estos filtros.</p>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Hallazgo</th>
+                <th>Cierre</th>
+                <th>Entidad / ubicación</th>
+                <th>Objeto</th>
+                <th>Presupuesto / modalidad</th>
+                <th>Categoría</th>
+                <th>Clasificador</th>
+                <th>Revisión humana</th>
+                <th>Documentos</th>
+                <th>Expediente</th>
+              </tr>
+            </thead>
+            <tbody>
+              {query.data.items.map((row) => (
+                <tr key={row.key}>
+                  <td>
+                    <GroupBadge group={row.group} urgent={row.urgent} />
+                    {row.attention && <div className="small">{row.attention.reason}</div>}
+                  </td>
+                  <td>{when(row.deadline_at)}</td>
+                  <td>
+                    <Link to={`/eureka/nacional/${encodeURIComponent(row.key)}`}>{row.key}</Link>
+                    <div className="small">{row.entity_name}</div>
+                    <div className="small">
+                      {[row.municipality, row.department].filter(Boolean).join(", ")}
+                    </div>
+                  </td>
+                  <td>{(row.object ?? "").slice(0, 180)}</td>
+                  <td>
+                    {money(row.amount)}
+                    <div className="small">{row.modality ?? "—"}</div>
+                  </td>
+                  <td>
+                    {row.procedure?.nature === "preparatory"
+                      ? `Preparatorio: ${row.procedure.reason}`
+                      : (row.commercial_category ?? row.commercial_exclusion ?? "—")}
+                    <div className="small">
+                      {row.commercial_priority ?? ""} {row.commercial_confidence ?? ""}
+                    </div>
+                  </td>
+                  <td>{row.formal_status ? formalLabels[row.formal_status] : "Sin análisis"}</td>
+                  <td>{humanText(row)}</td>
+                  <td>{documentLabels[row.documents_status] ?? row.documents_status}</td>
+                  <td>
+                    <SecopLink url={row.url} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {query.data && query.data.total > 0 && (
+        <Pagination
+          page={page}
+          pageSize={query.data.page_size}
+          total={query.data.total}
+          itemLabel="procesos"
+          onPageChange={(next) =>
+            setParams((current) => {
+              const values = new URLSearchParams(current);
+              values.set("page", String(next));
+              return values;
+            })
+          }
+        />
+      )}
+    </section>
+  );
+}
+
+export function NacionalPage() {
+  const { identity } = useParams();
+  return identity ? <Detail identity={identity} /> : <List />;
+}

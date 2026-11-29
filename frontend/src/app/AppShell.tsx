@@ -21,6 +21,11 @@ const NAVIGATION = [
     label: "Licitaciones.info (CDP)",
     icon: "M3 5h18v14H3Z M3 9h18 M7 13h4 M7 16h9",
   },
+  {
+    to: "/eureka/nacional",
+    label: "UCa Nacional sin experiencia",
+    icon: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M3 12h18 M12 3c3 3 3 15 0 18 M12 3c-3 3-3 15 0 18",
+  },
   { to: "/senales", label: "Señales", icon: "M3 20h18 M6 16v-4 M12 16V4 M18 16V8" },
   { to: "/explorar", label: "Explorar compras", icon: "M3 7h18v14H3Z M8 7V3h8v4 M3 12h18" },
   { to: "/casos", label: "Mis casos", icon: "M3 5h7l2 3h9v13H3Z" },
