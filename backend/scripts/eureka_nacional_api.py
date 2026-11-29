@@ -33,7 +33,7 @@ PREFIX = "/api/nacional"
 PAGE_SIZE = 25
 MAX_PAGE_SIZE = 100
 CSRF_HEADER = "X-Eureka-Nacional"
-VIEWS = ("attention", "open", "validity_review", "history", "excluded")
+VIEWS = ("new", "attention", "open", "validity_review", "history", "excluded")
 SORTS = ("priority", "deadline", "amount_desc", "amount_asc", "published_desc")
 LIST_FIELDS = (
     "key",
@@ -55,6 +55,12 @@ LIST_FIELDS = (
     "mpne_control",
     "selected",
     "origin",
+    "first_seen_at",
+    "first_seen_basis",
+    "last_seen_at",
+    "review_entered_at",
+    "review_entry_basis",
+    "new_in_latest_run",
 )
 
 
@@ -114,6 +120,10 @@ def matches(record, params):
     view = params.get("view", "attention")
     if view == "attention":
         if not record.get("attention"):
+            return False
+    elif view == "new":
+        # New to Eureka in the latest discovery run, whatever its validity or analysis state.
+        if not record.get("new_in_latest_run"):
             return False
     elif record.get("view") != view:
         return False
@@ -221,6 +231,7 @@ def summary(store):
     for record in panel["records"]:
         views[record["view"]] = views.get(record["view"], 0) + 1
         views["attention"] += bool(record.get("attention"))
+        views["new"] += bool(record.get("new_in_latest_run"))
         options["department"].add(record.get("department") or "")
         options["category"].add((record.get("commercial") or {}).get("category") or "")
         options["group"].add(record.get("group") or "")
@@ -234,6 +245,8 @@ def summary(store):
         "options": {k: sorted(v for v in values if v) for k, values in options.items()},
         "refreshing": store.refreshing,
         "network_requests": 0,
+        "latest_discovery": panel.get("latest_discovery"),
+        "review_entries_since": panel.get("review_entries_since"),
     }
 
 

@@ -26,6 +26,7 @@ from eureka_nacional_procedure import offers_closed_by_status, procedure_nature
 from licitaciones_freshness import BOGOTA
 
 PANEL_DIR = "panel"
+REVIEW_ENTRIES_FILE = "review_entries.json"
 REFRESH_DIR = "findings_refresh"
 URGENT = timedelta(hours=6)
 MIB = 1024 * 1024
@@ -45,14 +46,14 @@ COMMERCIAL_ASSESSMENTS = {
 }
 # Visible group: human review first (it never changes the formal status), then the finding.
 GROUPS = {
-    "human_favorable": (0, "Favorable — revisión humana"),
+    "human_favorable": (0, "Favorable — confirmado por revisión humana"),
     "confirmed": (1, "Hallazgo confirmado"),
-    "priority_review": (2, "Prioritario para revisión"),
-    "uncertain": (3, "Con incertidumbre"),
-    "not_analyzed": (4, "Sin análisis documental"),
+    "priority_review": (2, "Prioritario para revisión humana"),
+    "uncertain": (3, "Hallazgo con incertidumbre"),
+    "not_analyzed": (4, "Pendiente de análisis documental"),
     "experience_indications": (5, "Indicios de experiencia exigida"),
     "experience_required": (6, "Experiencia exigida"),
-    "human_requirement": (7, "Exige experiencia — revisión humana"),
+    "human_requirement": (7, "Experiencia exigida — confirmada por revisión humana"),
 }
 
 
@@ -105,6 +106,20 @@ def parse_deadline(value):
     return moment if moment.tzinfo else moment.replace(tzinfo=BOGOTA)
 
 
+def iso_minutes(moment):
+    return moment.astimezone(BOGOTA).isoformat(timespec="minutes") if moment else None
+
+
+def discovery_moment(data):
+    """Start of a discovery run: the runner stores its own clock as ``cutoff``.
+
+    Derived runs (inventories, targeted validations, recoveries) have no cutoff: they reuse
+    processes found earlier and never count as an observation in the provider feed."""
+    if not isinstance(data, dict) or not data.get("cutoff"):
+        return None
+    return parse_deadline(data["cutoff"])
+
+
 def run_dirs(root):
     runs = [p for p in root.iterdir() if p.is_dir() and p.name.startswith("en01-")]
     # Oldest first: later runs refine descriptive fields of the same identity.
@@ -137,6 +152,7 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
     reviews = load_human_reviews() if reviews is None else reviews
     runs = run_dirs(root)
     records, ref_to_key, warnings = {}, {}, []
+    discoveries = []  # (moment, run name, {key: commercially eligible in that run})
 
     # 1. Processes (discovery, inventory batches, recoveries, targeted plans).
     for run in runs:
@@ -145,6 +161,11 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
             continue
         processes = data.get("processes", []) if isinstance(data, dict) else data
         scope = (data.get("scope") if isinstance(data, dict) else None) or "discovery"
+        moment = discovery_moment(data)
+        observed = ("discovery", moment) if moment else ("file", _file_moment(run))
+        eligible = {}
+        if moment and processes:
+            discoveries.append((moment, run.name, eligible))
         for process in processes:
             if not isinstance(process, dict) or not process.get("process_reference"):
                 continue
@@ -162,6 +183,9 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
                 },
             )
             record["runs"].append({"run": run.name, "scope": scope})
+            record.setdefault("_seen", []).append((observed[1], run.name, observed[0]))
+            if moment:
+                eligible[key] = eligible.get(key, False) or process.get("excluded_reason") is None
             record["selected"] |= bool(process.get("sampled"))
             if "manual" in run.name:
                 record["origin"] = "manual_import"
@@ -182,6 +206,28 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
             ):
                 if process.get(field) not in (None, "", []):
                     record[field] = process[field]
+
+    # 1b. Traceability: first discovery is kept on rediscovery; "new" means new to Eureka,
+    # never "published today".
+    latest = max(discoveries, key=lambda d: (d[0], d[1])) if discoveries else None
+    new_identities, new_candidates = [], []
+    for key, record in records.items():
+        seen = sorted(record.pop("_seen"), key=lambda s: (s[0], s[1]))
+        feed = [s for s in seen if s[2] == "discovery"]
+        first = seen[0]
+        record["first_seen_at"] = iso_minutes(first[0])
+        record["first_seen_run"] = first[1]
+        record["first_seen_basis"] = (
+            "corrida_de_descubrimiento" if first[2] == "discovery" else ("fecha_de_archivo")
+        )
+        record["last_seen_at"] = iso_minutes(feed[-1][0]) if feed else None
+        record["last_seen_run"] = feed[-1][1] if feed else None
+        first_in_latest = latest is not None and first[1] == latest[1]
+        record["new_in_latest_run"] = bool(first_in_latest and latest[2].get(key))
+        if first_in_latest:
+            new_identities.append(key)
+        if record["new_in_latest_run"]:
+            new_candidates.append(key)
 
     # 2. Inventories and per-document state.
     receipts = {}
@@ -418,8 +464,58 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
         "runs": len(runs),
         "commercial_profile": profile.version,
         "warnings": warnings,
+        "latest_discovery": {
+            "run": latest[1],
+            "started_at": iso_minutes(latest[0]),
+            "new_identities": len(new_identities),
+            "new_candidates": sorted(new_candidates),
+        }
+        if latest
+        else None,
         "records": sorted(records.values(), key=order_key),
     }
+
+
+def _file_moment(run):
+    """Approximate moment of a derived run (no own clock): its processes file time."""
+    return datetime.fromtimestamp((run / "processes.json").stat().st_mtime, BOGOTA)
+
+
+def record_review_entries(root, panel, *, clock=None):
+    """Insert-only ledger of the first moment each process required human attention.
+
+    History cannot be rebuilt: processes already in attention when the ledger starts are
+    stored as not available. From then on each new entry keeps the wall clock of the first
+    panel that showed it; later panels never overwrite it."""
+    path = root / PANEL_DIR / REVIEW_ENTRIES_FILE
+    now = iso_minutes(clock or datetime.now(BOGOTA))
+    ledger = read_json(path, None)
+    first_time = ledger is None
+    ledger = ledger or {
+        "schema": "eureka-nacional-review-entries/v1",
+        "purpose": "Primera vez que cada proceso pasó a requerir atención humana (solo inserción).",
+        "started_at": now,
+        "entries": {},
+    }
+    entries = ledger["entries"]
+    changed = first_time
+    for record in panel["records"]:
+        if record.get("attention") and record["key"] not in entries:
+            entries[record["key"]] = (
+                {"entered_at": None, "basis": "anterior_al_registro"}
+                if first_time
+                else {"entered_at": now, "basis": "observado"}
+            )
+            changed = True
+        entry = entries.get(record["key"]) or {}
+        record["review_entered_at"] = entry.get("entered_at")
+        record["review_entry_basis"] = entry.get("basis")
+    panel["review_entries_since"] = ledger["started_at"]
+    if changed:
+        temp = path.with_name(f".{path.name}.tmp")
+        temp.write_text(json.dumps(ledger, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(temp, path)
+    return ledger
 
 
 def latest_refresh(root):
@@ -606,9 +702,10 @@ def order_key(record):
 # ---------------------------------------------------------------- output
 
 
-def write_panel(root, panel):
+def write_panel(root, panel, *, clock=None):
     target = root / PANEL_DIR
     target.mkdir(exist_ok=True)
+    record_review_entries(root, panel, clock=clock)
     data = json.dumps(panel, ensure_ascii=False, indent=1)
     for name, content in (("panel.json", data), ("panel.html", render_html(panel))):
         temp = target / f".{name}.tmp"

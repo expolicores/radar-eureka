@@ -47,6 +47,12 @@ export type ProcessSummary = {
   procedure?: Procedure;
   human: Human;
   attention?: Attention | null;
+  first_seen_at?: string | null;
+  first_seen_basis?: string | null;
+  last_seen_at?: string | null;
+  review_entered_at?: string | null;
+  review_entry_basis?: string | null;
+  new_in_latest_run?: boolean;
 };
 
 export type HumanReview = {
@@ -110,6 +116,13 @@ export type Summary = {
   options: Record<string, string[]>;
   refreshing: boolean;
   network_requests: number;
+  latest_discovery?: {
+    run: string;
+    started_at: string | null;
+    new_identities: number;
+    new_candidates: string[];
+  } | null;
+  review_entries_since?: string | null;
 };
 
 export type NextLot = {

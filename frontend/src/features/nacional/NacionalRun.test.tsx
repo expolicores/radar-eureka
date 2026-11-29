@@ -214,6 +214,10 @@ it("a finished run shows counts and never claims an uncovered window", async () 
   expect(
     screen.queryByText(/alcanzó el inicio de la ventana de 3 días\.$/),
   ).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Ver el candidato nuevo" })).toHaveAttribute(
+    "href",
+    "/eureka/nacional?view=new",
+  );
   expect(screen.getByRole("link", { name: "Abrir «Requieren atención»" })).toHaveAttribute(
     "href",
     "/eureka/nacional",

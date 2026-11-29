@@ -15,14 +15,14 @@ import { NacionalRun } from "./NacionalRun";
 
 /** Grupos visibles: la revisión humana va primero y nunca cambia el estado formal. */
 const groupLabels: Record<string, string> = {
-  human_favorable: "Favorable — revisión humana",
+  human_favorable: "Favorable — confirmado por revisión humana",
   confirmed: "Experiencia no exigida (confirmado)",
-  priority_review: "Prioritario para revisión",
-  uncertain: "Con incertidumbre",
-  not_analyzed: "Sin análisis documental",
+  priority_review: "Prioritario para revisión humana",
+  uncertain: "Hallazgo con incertidumbre",
+  not_analyzed: "Pendiente de análisis documental",
   experience_indications: "Indicios de experiencia exigida",
   experience_required: "Experiencia exigida",
-  human_requirement: "Exige experiencia — revisión humana",
+  human_requirement: "Experiencia exigida — confirmada por revisión humana",
 };
 const groupTones: Record<string, BadgeTone> = {
   human_favorable: "good",
@@ -35,6 +35,7 @@ const groupTones: Record<string, BadgeTone> = {
   human_requirement: "critical",
 };
 const views: Record<string, string> = {
+  new: "Nuevos de la última corrida",
   attention: "Requieren atención",
   open: "Abiertos",
   validity_review: "Vigencia por confirmar",
@@ -79,12 +80,47 @@ const when = (value?: string | null) =>
     ? formatBogotaNumericDateTime(/(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? value : `${value}-05:00`)
     : "Sin fecha";
 
-function GroupBadge({ group, urgent }: { group: string; urgent?: boolean }) {
+function GroupBadge({
+  group,
+  urgent,
+  isNew,
+}: {
+  group: string;
+  urgent?: boolean;
+  isNew?: boolean;
+}) {
+  // «Nuevo» = nuevo para Eureka en la última corrida, no «publicado hoy».
+  const label =
+    isNew && group === "not_analyzed"
+      ? "Candidato nuevo — pendiente de análisis documental"
+      : (groupLabels[group] ?? group);
   return (
     <>
-      <Badge tone={groupTones[group] ?? "neutral"}>{groupLabels[group] ?? group}</Badge>
+      {isNew && group !== "not_analyzed" && <Badge tone="info">Nuevo</Badge>}
+      <Badge tone={isNew && group === "not_analyzed" ? "info" : (groupTones[group] ?? "neutral")}>
+        {label}
+      </Badge>
       {urgent && <Badge tone="critical">Urgente</Badge>}
     </>
+  );
+}
+
+function reviewEntry(row: ProcessSummary) {
+  if (row.review_entered_at) return when(row.review_entered_at);
+  if (row.review_entry_basis === "anterior_al_registro")
+    return "No disponible (anterior al registro)";
+  // Revisado a mano antes de que existiera el registro: la fecha no se puede reconstruir.
+  if (row.human.reviewed) return "No disponible (revisado antes del registro)";
+  return "Aún no";
+}
+
+function TraceDates({ row }: { row: ProcessSummary }) {
+  return (
+    <div className="small">
+      <div>Descubierto el {row.first_seen_at ? when(row.first_seen_at) : "—"}</div>
+      <div>Ingresó a revisión: {reviewEntry(row)}</div>
+      <div>Última vez observado: {row.last_seen_at ? when(row.last_seen_at) : "—"}</div>
+    </div>
   );
 }
 
@@ -222,7 +258,7 @@ function Detail({ identity }: { identity: string }) {
       <Link to="/eureka/nacional">← UCa Nacional sin experiencia</Link>
       <h1>{p.key}</h1>
       <p>
-        <GroupBadge group={p.group} urgent={p.urgent} />{" "}
+        <GroupBadge group={p.group} urgent={p.urgent} isNew={p.new_in_latest_run} />{" "}
         {p.mpne_control && <Badge tone="info">Control MPNE</Badge>}
       </p>
       <p>
@@ -234,6 +270,18 @@ function Detail({ identity }: { identity: string }) {
         (Bogotá) · {views[p.view] ?? p.view}
       </p>
       <SecopLink url={p.url} />
+      <article className="card" aria-label="Trazabilidad">
+        <h2>Trazabilidad (hora de Colombia)</h2>
+        <TraceDates row={p} />
+        <p className="small">
+          {p.first_seen_basis === "fecha_de_archivo"
+            ? "Fecha de descubrimiento aproximada: el proceso solo aparece en corridas derivadas."
+            : "La fecha de descubrimiento se conserva aunque el proceso se vuelva a encontrar."}
+          {p.review_entry_basis === "anterior_al_registro"
+            ? " Ya requería atención cuando empezó el registro; la fecha exacta no se puede reconstruir."
+            : ""}
+        </p>
+      </article>
       {p.attention && (
         <article className="card">
           <h2>Por qué revisarlo</h2>
@@ -434,6 +482,13 @@ function List() {
         </p>
       )}
       {summary.data && <NacionalRun />}
+      {view === "new" && summary.data?.latest_discovery && (
+        <p className="notice info" role="note">
+          Candidatos comercialmente elegibles que Eureka encontró por primera vez en la última
+          corrida ({when(summary.data.latest_discovery.started_at)}), con o sin análisis documental.
+          «Nuevo» significa nuevo para Eureka, no publicado hoy.
+        </p>
+      )}
       <nav className="filters" aria-label="Vistas">
         {Object.entries(views).map(([key, title]) => (
           <button
@@ -529,6 +584,7 @@ function List() {
                 <th>Clasificador</th>
                 <th>Revisión humana</th>
                 <th>Documentos</th>
+                <th>Fechas</th>
                 <th>Expediente</th>
               </tr>
             </thead>
@@ -536,7 +592,11 @@ function List() {
               {query.data.items.map((row) => (
                 <tr key={row.key}>
                   <td>
-                    <GroupBadge group={row.group} urgent={row.urgent} />
+                    <GroupBadge
+                      group={row.group}
+                      urgent={row.urgent}
+                      isNew={row.new_in_latest_run}
+                    />
                     {row.attention && <div className="small">{row.attention.reason}</div>}
                   </td>
                   <td>{when(row.deadline_at)}</td>
@@ -563,6 +623,9 @@ function List() {
                   <td>{row.formal_status ? formalLabels[row.formal_status] : "Sin análisis"}</td>
                   <td>{humanText(row)}</td>
                   <td>{documentLabels[row.documents_status] ?? row.documents_status}</td>
+                  <td>
+                    <TraceDates row={row} />
+                  </td>
                   <td>
                     <SecopLink url={row.url} />
                   </td>
