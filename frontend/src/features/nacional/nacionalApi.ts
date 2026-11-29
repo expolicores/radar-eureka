@@ -222,7 +222,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 const writeHeaders = { "Content-Type": "application/json", "X-Eureka-Nacional": "1" };
 
 export const nacionalApi = {
-  summary: () => call<Summary>("/summary"),
+  summary: (hideOldPending = false) =>
+    call<Summary>(hideOldPending ? "/summary?hide_old_document_pending=true" : "/summary"),
   processes: (params: URLSearchParams) => call<ProcessPage>(`/processes?${params}`),
   process: (key: string) => call<ProcessDetail>(`/processes/${encodeURIComponent(key)}`),
   nextLot: () => call<NextLot>("/next-lot"),

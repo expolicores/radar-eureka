@@ -400,15 +400,18 @@ function List() {
   const [params, setParams] = useSearchParams();
   const client = useQueryClient();
   const view = params.get("view") ?? "attention";
+  const showOldPending = params.get("show_old_document_pending") === "true";
   const page = Math.max(1, Number(params.get("page")) || 1);
   const [text, setText] = useState(params.get("q") ?? "");
   const [editing, setEditing] = useState<string | null>(null);
   const search = new URLSearchParams(params);
   search.set("view", view);
   search.set("page", String(page));
+  search.delete("show_old_document_pending");
+  if (!showOldPending) search.set("hide_old_document_pending", "true");
   const summary = useQuery({
-    queryKey: ["nacional", "summary"],
-    queryFn: nacionalApi.summary,
+    queryKey: ["nacional", "summary", showOldPending],
+    queryFn: () => nacionalApi.summary(!showOldPending),
     // Sin reintentos automáticos: si el servicio local está apagado, el aviso aparece de
     // inmediato y el botón «Reintentar» queda a disposición del usuario.
     retry: false,
@@ -576,6 +579,14 @@ function List() {
             onChange={(e) => change("urgent", e.target.checked ? "true" : "")}
           />{" "}
           Solo urgentes (&lt; 6 h)
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={showOldPending}
+            onChange={(e) => change("show_old_document_pending", e.target.checked ? "true" : "")}
+          />{" "}
+          Mostrar pendientes documentales antiguos
         </label>
         <button className="btn">Buscar</button>
       </form>
