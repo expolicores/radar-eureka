@@ -9,10 +9,11 @@
   .\eureka_nacional.ps1 revisiones CO1.NTC.11292238
   .\eureka_nacional.ps1 lote
   .\eureka_nacional.ps1 actualizar-hallazgos
+  .\eureka_nacional.ps1 interfaz
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet('panel', 'revisar', 'revisiones', 'lote', 'actualizar-hallazgos')]
+    [ValidateSet('panel', 'revisar', 'revisiones', 'lote', 'actualizar-hallazgos', 'interfaz')]
     [string]$Accion,
     [Parameter(Position = 1)]
     [string]$Proceso,
@@ -83,6 +84,21 @@ switch ($Accion) {
         Invoke-Eureka 'eureka_nacional_next_lot.py' @()
         Write-Host "Propuesta completa: $((Resolve-Path (Join-Path $backend '..\.local\eureka-nacional-spike\panel\next_lot.json')).Path)"
         Write-Host 'Ningun lote se ejecuta sin autorizacion expresa.'
+    }
+    'interfaz' {
+        # Pestana 'UCa Nacional sin experiencia': API nacional local (8010) y frontend (5174).
+        # Solo lee datos almacenados; no consulta Licitaciones.info ni descarga documentos.
+        $frontend = Join-Path (Split-Path -Parent $backend) 'frontend'
+        $modules = Join-Path $frontend 'node_modules'
+        if (-not (Test-Path $modules)) {
+            $regional = Join-Path $backend '..\..\COMPRAS PUBLICAS\frontend\node_modules'
+            New-Item -ItemType Junction -Path $modules -Target (Resolve-Path $regional).Path | Out-Null
+        }
+        Start-Process -FilePath $python -ArgumentList @((Join-Path $scripts 'eureka_nacional_api.py'), '--port', '8010') -WindowStyle Minimized
+        Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', 'npx vite --port 5174 --strictPort') -WorkingDirectory $frontend -WindowStyle Minimized
+        Start-Sleep -Seconds 4
+        if (-not $NoAbrir) { Start-Process 'http://localhost:5174/eureka/nacional' }
+        Write-Host 'Pestana nacional: http://localhost:5174/eureka/nacional (Regional sigue en 5173).'
     }
     'actualizar-hallazgos' {
         $tesseract = 'C:\Program Files\Tesseract-OCR\tesseract.exe'

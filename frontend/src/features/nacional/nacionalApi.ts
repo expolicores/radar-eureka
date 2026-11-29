@@ -1,0 +1,168 @@
+/** Cliente de la API nacional local (solo lectura salvo el registro de revisiones). */
+import { ApiError } from "../../api/client";
+
+export type Human = {
+  experience: string | null;
+  commercial: string | null;
+  reviewed: boolean;
+  count: number;
+};
+
+export type Attention = {
+  signal: string;
+  clauses: { page: number | null; text: string | null; kind: string }[];
+  coverage: { document: string; seen: number; total: number }[];
+  missing_documents: string[];
+  reason: string;
+};
+
+export type Procedure = { nature: string; reason: string | null; evidence: string | null };
+
+export type ProcessSummary = {
+  key: string;
+  source: string;
+  entity_name?: string;
+  department?: string;
+  municipality?: string;
+  object?: string;
+  amount?: string | number;
+  modality?: string;
+  deadline_at?: string;
+  published_at?: string;
+  validity: string;
+  view: string;
+  group: string;
+  urgent: boolean;
+  documents_status: string;
+  url?: string | null;
+  mpne_control: boolean;
+  selected: boolean;
+  origin: string;
+  commercial_category?: string | null;
+  commercial_priority?: string | null;
+  commercial_confidence?: string | null;
+  commercial_exclusion?: string | null;
+  formal_status?: string | null;
+  finding?: string | null;
+  procedure?: Procedure;
+  human: Human;
+  attention?: Attention | null;
+};
+
+export type HumanReview = {
+  review_id?: string;
+  recorded_on?: string;
+  reviewer?: string;
+  observation?: string | null;
+  commercial_assessment?: string | null;
+  note?: string;
+  evidence?: string[];
+  documents_reviewed?: string[];
+  supersedes?: string[];
+};
+
+export type ProcessDocument = {
+  document_id: string;
+  name?: string;
+  role?: string;
+  role_hint?: string | null;
+  displayed_size?: string | null;
+  held?: boolean;
+  size_blocked?: boolean;
+};
+
+export type ProcessDetail = ProcessSummary & {
+  codigo_proceso?: string;
+  provider_status?: string;
+  runs: { run: string; scope: string }[];
+  commercial: { category?: string; priority?: string; confidence?: string; exclusion?: string };
+  analysis?: {
+    file?: string;
+    method?: string;
+    status?: string;
+    reason?: string;
+    finding?: string;
+    finding_derived?: boolean;
+    warnings?: string[];
+    indications?: { page?: number; document?: string; excerpt?: string }[];
+    waivers?: { page?: number; document?: string; excerpt?: string }[];
+    primary_coverage?: { document: string; seen: number; total: number }[];
+    refresh?: { file: string; decision: string };
+  };
+  analysis_previous?: { file?: string; status?: string; finding?: string; method?: string };
+  documents: ProcessDocument[];
+  human_reviews: HumanReview[];
+};
+
+export type ProcessPage = {
+  items: ProcessSummary[];
+  total: number;
+  page: number;
+  page_size: number;
+};
+
+export type Summary = {
+  generated_for: string | null;
+  runs: number;
+  commercial_profile?: string;
+  records: number;
+  views: Record<string, number>;
+  options: Record<string, string[]>;
+  refreshing: boolean;
+  network_requests: number;
+};
+
+export type NextLot = {
+  available: boolean;
+  generated_for?: string;
+  lots: {
+    position: number;
+    recommended: boolean;
+    kind: string;
+    source_run: string;
+    batch_sha256: string;
+    items: { identity: string; deadline_at?: string; entity?: string; object?: string }[];
+  }[];
+  urgent_for_human_decision: { identity: string; deadline_at?: string; url?: string }[];
+};
+
+export type ReviewInput = {
+  experience?: string;
+  commercial?: string;
+  note?: string;
+  evidence?: string[];
+  documents?: string[];
+  date?: string;
+  supersede?: boolean;
+};
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(new Request(new URL(`/api/nacional${path}`, location.origin), init));
+  if (!response.ok) {
+    let detail = "No fue posible consultar los datos nacionales";
+    try {
+      detail = ((await response.json()) as { detail?: string }).detail ?? detail;
+    } catch {
+      // cuerpo no JSON
+    }
+    throw new ApiError(response.status, detail);
+  }
+  return response.json() as Promise<T>;
+}
+
+const writeHeaders = { "Content-Type": "application/json", "X-Eureka-Nacional": "1" };
+
+export const nacionalApi = {
+  summary: () => call<Summary>("/summary"),
+  processes: (params: URLSearchParams) => call<ProcessPage>(`/processes?${params}`),
+  process: (key: string) => call<ProcessDetail>(`/processes/${encodeURIComponent(key)}`),
+  nextLot: () => call<NextLot>("/next-lot"),
+  review: (key: string, body: ReviewInput) =>
+    call<{ process: ProcessDetail }>(`/reviews/${encodeURIComponent(key)}`, {
+      method: "POST",
+      headers: writeHeaders,
+      body: JSON.stringify(body),
+    }),
+  refresh: () =>
+    call<{ started: boolean }>("/refresh", { method: "POST", headers: writeHeaders, body: "{}" }),
+};

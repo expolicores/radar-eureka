@@ -8504,3 +8504,119 @@ Por instrucción del titular no se cambió nada:
   - propuesta de lotes con hash;
   - pasos previos y verificación de sesión.
 - Sin búsquedas programadas ni pendientes.
+
+## Ventana de 3 días e interfaz «UCa Nacional sin experiencia»
+
+### Ventana predeterminada
+
+- Nacional: `NATIONAL_RECENT_DAYS = 3`, la ventana móvil predeterminada
+  de `eureka_nacional_en01.py`. Se calcula desde el instante de inicio
+  de cada ejecución, en hora de Bogotá, y sigue siendo configurable con
+  `--recent-days`.
+- Regional sigue en 7 días, sin cambios.
+- Se conserva la cobertura registrada por separado y no cambian los
+  límites de créditos ni de páginas.
+- Commit `7a0af3d`, con prueba de regresión.
+
+### Estudio del frontend de Regional (solo lectura)
+
+- SPA React + TypeScript + Vite + React Query y React Router. El proxy
+  de desarrollo `/api` apunta a la API FastAPI de Regional (puerto
+  8000).
+- `/eureka/operations` («Operación») gestiona las corridas Socrata de
+  Regional: ventana, botón de corrida manual con confirmación,
+  historial de ciclos y embudo. No lista oportunidades. La única
+  coincidencia con «coordenadas» es el *coordinator* (lock) de los
+  ciclos: el frontend no tiene coordenadas geográficas.
+- Las oportunidades y la revisión humana están en «Merecen Revisión»
+  (`HumanReviewPage`):
+  - tabla deduplicada por identidad canónica;
+  - filtros (texto, fuente, vigencia, departamento, montos, deadline,
+    etapa, revisión documental, históricos);
+  - paginación;
+  - enlace «Abrir proceso»;
+  - detalle con evidencia, historial de corridas y formulario de
+    evaluación manual que no altera el score.
+- Componentes reutilizados:
+  - `Badge` (tonos review/good/serious/critical/neutral/info);
+  - `Pagination`;
+  - `money` y los formatos de Bogotá;
+  - clases `card`, `btn`, `filters`, `table-wrap`, `sub`, `small`.
+
+### Pestaña «UCa Nacional sin experiencia»
+
+Integración aislada, sólo en la rama `experiment/eureka-nacional`
+(copia del frontend en el worktree nacional, idéntica a la de
+Regional):
+
+- `frontend/src/App.tsx` (+3 líneas): rutas `/eureka/nacional` y
+  `/eureka/nacional/:identity`.
+- `frontend/src/app/AppShell.tsx` (+5): entrada del menú «UCa Nacional
+  sin experiencia».
+- `frontend/vite.config.ts` (+1 −1): proxy `/api/nacional` →
+  `127.0.0.1:8010`, antes del proxy de Regional.
+- `frontend/src/features/nacional/` (nuevo): `NacionalPage.tsx`,
+  `nacionalApi.ts` y sus pruebas.
+- `backend/scripts/eureka_nacional_api.py` (nuevo): API local, sólo en
+  127.0.0.1.
+  - Lee `panel.json` y el registro de revisiones, y aplica las últimas
+    revisiones sobre el panel guardado sin recalcular la clasificación
+    ni el MPNE.
+  - Escrituras: el registro de revisiones (vía `add_review`, con la
+    misma validación del comando y una cabecera anti-CSRF) y la
+    regeneración offline del panel.
+  - No contiene ningún cliente de proveedor.
+- `eureka_nacional.ps1 interfaz`: arranca la API (8010) y el frontend
+  nacional (5174).
+
+Funciones de la pestaña:
+
+- vistas «Requieren atención», «Abiertos», «Vigencia por confirmar»,
+  «Histórico» y «Descartes», con contadores;
+- búsqueda, filtros (hallazgo, departamento, categoría, prioridad,
+  revisión, documentos, fuente, urgentes) y orden;
+- tabla con hallazgo, cierre, entidad, objeto, presupuesto, modalidad,
+  categoría y prioridad, estado del clasificador, revisión humana,
+  documentos y enlace al expediente;
+- detalle con la razón de revisión, cláusulas, cobertura, resultado
+  anterior, naturaleza del procedimiento, rectores y corridas;
+- historial y registro de revisiones humanas;
+- propuesta de lote en solo lectura;
+- regeneración del panel sin conexión.
+
+El botón de «corrida manual» de Regional **no** tiene equivalente: una
+búsqueda nacional consume créditos y requiere autorización expresa.
+
+### Validación
+
+- Python: 10 pruebas nuevas de la API (deduplicación entre corridas,
+  vistas de cerrados, cancelados y preparatorios, favorables primero,
+  filtros, orden, paginación, revisiones y rechazos). Suite: 1143
+  aprobadas.
+- Frontend: 3 pruebas nuevas. Las 211 pasan, incluidas las de Regional
+  (ruta en el menú, favorable primero, inciertos visibles, filtros y
+  vista enviados, registro de revisión con cabecera, solo GET a
+  `/api/nacional`). `tsc`, ESLint y Prettier limpios.
+- Datos reales, a través del servidor 5174:
+  - Durania aparece «Favorable — revisión humana» con estado formal
+    `not_resolved`;
+  - Carurú aparece «Exige experiencia — revisión humana»;
+  - CO1.NTC.11268779 está en «Descartes» (preparatorio);
+  - CO1.NTC.11292749 está en «Histórico» (cancelado);
+  - «Requieren atención» tiene 29 procesos; `network_requests: 0`.
+- Captura con Edge headless (perfil temporal): sin peticiones externas;
+  sólo GET a `/api/nacional/*`.
+
+### Integración en el 5173 de Regional (pendiente de autorización)
+
+La pestaña ya funciona en `http://localhost:5174/eureka/nacional` sin
+tocar Regional. Para verla dentro del frontend de Regional (5173) haría
+falta llevar a la rama de Regional:
+
+- los cambios aditivos de `App.tsx`, `AppShell.tsx` y `vite.config.ts`;
+- la carpeta `features/nacional`.
+
+Además, la API nacional debería estar activa. Mecanismo propuesto: una
+rama aparte desde la rama de Regional con sólo esos cambios aditivos,
+revisión y fusión con autorización expresa. Nada de esto se ha
+aplicado.

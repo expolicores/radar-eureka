@@ -1,0 +1,402 @@
+"""Local read API for the «UCa Nacional sin experiencia» tab (127.0.0.1 only, stdlib).
+
+Serves the consolidated national panel (``panel/panel.json``) and the human review
+registry. It never queries Licitaciones.info, SECOP or any other network service, never
+downloads documents and never starts discovery, inventories or acquisitions: opening the
+tab, filtering or reading a detail only reads local files. The only writes are:
+
+- ``POST /api/nacional/reviews/<identity>``: appends a human review through
+  ``eureka_nacional_reviews.add_review`` (same validation as the command line);
+- ``POST /api/nacional/refresh``: rebuilds the panel offline from the stored runs.
+
+Classification, findings and MPNE are not recomputed here; the panel's stored results are
+shown as they are, with the latest human reviews applied on top.
+"""
+
+import argparse
+import json
+import re
+import threading
+from datetime import datetime
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import eureka_nacional_panel as panel_module
+import eureka_nacional_reviews as reviews_module
+from eureka_nacional_findings import HUMAN_REVIEWS_FILE
+from licitaciones_freshness import BOGOTA
+
+PREFIX = "/api/nacional"
+PAGE_SIZE = 25
+MAX_PAGE_SIZE = 100
+CSRF_HEADER = "X-Eureka-Nacional"
+VIEWS = ("attention", "open", "validity_review", "history", "excluded")
+SORTS = ("priority", "deadline", "amount_desc", "amount_asc", "published_desc")
+LIST_FIELDS = (
+    "key",
+    "source",
+    "entity_name",
+    "department",
+    "municipality",
+    "object",
+    "amount",
+    "modality",
+    "deadline_at",
+    "published_at",
+    "validity",
+    "view",
+    "group",
+    "urgent",
+    "documents_status",
+    "url",
+    "mpne_control",
+    "selected",
+    "origin",
+)
+
+
+class Store:
+    """Panel snapshot with the registry's latest human reviews applied (thread safe)."""
+
+    def __init__(self, root, registry_path=HUMAN_REVIEWS_FILE):
+        self.root = Path(root)
+        self.registry_path = Path(registry_path)
+        self.lock = threading.Lock()
+        self.refreshing = False
+        self._signature = None
+        self.panel = {"records": [], "generated_for": None, "runs": 0}
+        self.index = {}
+
+    @property
+    def panel_path(self):
+        return self.root / panel_module.PANEL_DIR / "panel.json"
+
+    def load(self):
+        signature = tuple(
+            path.stat().st_mtime_ns if path.exists() else None
+            for path in (self.panel_path, self.registry_path)
+        )
+        with self.lock:
+            if signature == self._signature:
+                return self.panel
+            panel = panel_module.read_json(self.panel_path, {"records": []}) or {"records": []}
+            registry = reviews_module.load_registry(self.registry_path)
+            apply_reviews(panel["records"], registry["reviews"])
+            self.panel, self._signature = panel, signature
+            self.index = {record["key"]: record for record in panel["records"]}
+            return panel
+
+    def record(self, key):
+        self.load()
+        return self.index.get(key)
+
+
+def apply_reviews(records, reviews):
+    """Latest human reviews on top of the stored panel; formal status and findings unchanged."""
+    for record in records:
+        own = [
+            r
+            for r in reviews
+            if panel_module.review_keys(record["key"]) & set(map(str, r.get("identifiers", [])))
+        ]
+        record["human_reviews"] = own
+        record["human"] = panel_module.latest_human(own)
+        record["group"] = panel_module.visible_group(record)
+        record["mpne_control"] = any(r.get("mpne_observation") for r in own)
+        if record.get("documents") is not None and "view" in record:
+            record["attention"] = panel_module.attention(record)
+
+
+def matches(record, params):
+    view = params.get("view", "attention")
+    if view == "attention":
+        if not record.get("attention"):
+            return False
+    elif record.get("view") != view:
+        return False
+    text = params.get("q", "").strip().lower()
+    if (
+        text
+        and text
+        not in " ".join(
+            str(record.get(f) or "")
+            for f in (
+                "key",
+                "entity_name",
+                "object",
+                "department",
+                "municipality",
+                "codigo_proceso",
+            )
+        ).lower()
+    ):
+        return False
+    checks = {
+        "group": record.get("group"),
+        "department": record.get("department"),
+        "category": (record.get("commercial") or {}).get("category"),
+        "priority": (record.get("commercial") or {}).get("priority"),
+        "documents": record.get("documents_status"),
+        "source": record.get("source") if record.get("source") in {"secop1", "secop2"} else "other",
+    }
+    for name, value in checks.items():
+        if params.get(name) and params[name] != value:
+            return False
+    review = params.get("review")
+    human = record.get("human") or {}
+    if review == "none" and human.get("reviewed"):
+        return False
+    if review == "any" and not human.get("reviewed"):
+        return False
+    if (
+        review in {"interesting", "not_interesting", "pending"}
+        and human.get("commercial") != review
+    ):
+        return False
+    return not (params.get("urgent") == "true" and not record.get("urgent"))
+
+
+def sort_key(sort):
+    def amount(record):
+        try:
+            return float(record.get("amount") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    if sort == "deadline":
+        return lambda r: (r.get("deadline_at") or "9999", r["key"])
+    if sort == "amount_desc":
+        return lambda r: (-amount(r), r["key"])
+    if sort == "amount_asc":
+        return lambda r: (amount(r), r["key"])
+    if sort == "published_desc":
+        return lambda r: (str(r.get("published_at") or ""), r["key"])
+    return panel_module.order_key
+
+
+def summary_item(record):
+    item = {field: record.get(field) for field in LIST_FIELDS}
+    commercial = record.get("commercial") or {}
+    analysis = record.get("analysis") or {}
+    item.update(
+        commercial_category=commercial.get("category"),
+        commercial_priority=commercial.get("priority"),
+        commercial_confidence=commercial.get("confidence"),
+        commercial_exclusion=commercial.get("exclusion"),
+        formal_status=analysis.get("status"),
+        finding=analysis.get("finding"),
+        procedure=record.get("procedure"),
+        human=record.get("human"),
+        attention=record.get("attention"),
+    )
+    return item
+
+
+def list_processes(store, params):
+    panel = store.load()
+    rows = [r for r in panel["records"] if matches(r, params)]
+    sort = params.get("sort", "priority")
+    rows.sort(key=sort_key(sort if sort in SORTS else "priority"), reverse=sort == "published_desc")
+    try:
+        page = max(1, int(params.get("page", 1)))
+        size = min(MAX_PAGE_SIZE, max(1, int(params.get("page_size", PAGE_SIZE))))
+    except ValueError:
+        page, size = 1, PAGE_SIZE
+    start = (page - 1) * size
+    return {
+        "items": [summary_item(r) for r in rows[start : start + size]],
+        "total": len(rows),
+        "page": page,
+        "page_size": size,
+    }
+
+
+def summary(store):
+    panel = store.load()
+    views = {view: 0 for view in VIEWS}
+    options = {"department": set(), "category": set(), "group": set(), "documents": set()}
+    for record in panel["records"]:
+        views[record["view"]] = views.get(record["view"], 0) + 1
+        views["attention"] += bool(record.get("attention"))
+        options["department"].add(record.get("department") or "")
+        options["category"].add((record.get("commercial") or {}).get("category") or "")
+        options["group"].add(record.get("group") or "")
+        options["documents"].add(record.get("documents_status") or "")
+    return {
+        "generated_for": panel.get("generated_for"),
+        "runs": panel.get("runs"),
+        "commercial_profile": panel.get("commercial_profile"),
+        "records": len(panel["records"]),
+        "views": views,
+        "options": {k: sorted(v for v in values if v) for k, values in options.items()},
+        "refreshing": store.refreshing,
+        "network_requests": 0,
+    }
+
+
+def next_lot(store):
+    proposal = panel_module.read_json(store.root / panel_module.PANEL_DIR / "next_lot.json", None)
+    if proposal is None:
+        return {"available": False, "lots": []}
+    return {
+        "available": True,
+        "generated_for": proposal.get("generated_for"),
+        "executes_nothing": True,
+        "lots": [
+            {
+                k: lot.get(k)
+                for k in (
+                    "position",
+                    "recommended",
+                    "kind",
+                    "source_run",
+                    "batch_sha256",
+                    "items",
+                    "limits",
+                    "budget",
+                )
+            }
+            for lot in proposal.get("lots", [])
+        ],
+        "urgent_for_human_decision": proposal.get("urgent_for_human_decision", []),
+        "size_blocked_for_human_review": proposal.get("size_blocked_for_human_review", []),
+    }
+
+
+def register_review(store, key, body, *, forbidden=(), now=None):
+    record = store.record(key)
+    if record is None:
+        raise reviews_module.ReviewError("El proceso no figura en el panel nacional.")
+    registry = reviews_module.load_registry(store.registry_path)
+    entry = reviews_module.add_review(
+        registry,
+        key,
+        experience=body.get("experience") or None,
+        commercial=body.get("commercial") or None,
+        note=str(body.get("note") or ""),
+        evidence=[str(v) for v in body.get("evidence") or [] if str(v).strip()],
+        documents=[str(v) for v in body.get("documents") or [] if str(v).strip()],
+        reviewed_on=body.get("date") or None,
+        reviewer="titular EN-01",
+        supersede=bool(body.get("supersede")),
+        forbidden=forbidden,
+        now=now,
+    )
+    with store.lock:
+        reviews_module.save_registry(registry, store.registry_path)
+    store.load()
+    return {"review": entry, "process": store.record(key)}
+
+
+def refresh_panel(store):
+    """Offline rebuild from the stored runs (no network)."""
+    if store.refreshing:
+        return False
+
+    def work():
+        try:
+            panel = panel_module.consolidate(store.root, now=datetime.now(BOGOTA))
+            panel_module.write_panel(store.root, panel)
+        finally:
+            store.refreshing = False
+            store.load()
+
+    store.refreshing = True
+    threading.Thread(target=work, daemon=True).start()
+    return True
+
+
+def make_handler(store, forbidden=()):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "EurekaNacional/1"
+
+        def log_message(self, fmt, *args):  # quiet: no request logging of query strings
+            return
+
+        def reply(self, status, payload):
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def route(self):
+            parts = urlsplit(self.path)
+            if not parts.path.startswith(PREFIX):
+                return None, None, None
+            params = {k: v[-1] for k, v in parse_qs(parts.query).items()}
+            return parts.path[len(PREFIX) :].rstrip("/") or "/", params, parts
+
+        def do_GET(self):
+            path, params, _ = self.route()
+            if path is None:
+                return self.reply(HTTPStatus.NOT_FOUND, {"detail": "Ruta fuera de la API nacional"})
+            if path == "/summary":
+                return self.reply(HTTPStatus.OK, summary(store))
+            if path == "/processes":
+                return self.reply(HTTPStatus.OK, list_processes(store, params))
+            if path == "/next-lot":
+                return self.reply(HTTPStatus.OK, next_lot(store))
+            if match := re.fullmatch(r"/processes/(.+)", path):
+                record = store.record(unquote(match[1]))
+                if record is None:
+                    return self.reply(HTTPStatus.NOT_FOUND, {"detail": "Proceso no encontrado"})
+                return self.reply(HTTPStatus.OK, record)
+            return self.reply(HTTPStatus.NOT_FOUND, {"detail": "Ruta no encontrada"})
+
+        def do_POST(self):
+            path, _, _ = self.route()
+            # Same-origin guard: browsers cannot send this custom header cross-site without
+            # a CORS preflight, which this server never grants.
+            if path is None or self.headers.get(CSRF_HEADER) != "1":
+                return self.reply(HTTPStatus.FORBIDDEN, {"detail": "Solicitud no permitida"})
+            if path == "/refresh":
+                started = refresh_panel(store)
+                return self.reply(HTTPStatus.ACCEPTED, {"started": started})
+            if match := re.fullmatch(r"/reviews/(.+)", path):
+                try:
+                    length = min(int(self.headers.get("Content-Length") or 0), 20_000)
+                    body = json.loads(self.rfile.read(length) or b"{}")
+                    result = register_review(store, unquote(match[1]), body, forbidden=forbidden)
+                except reviews_module.ReviewError as error:
+                    return self.reply(HTTPStatus.UNPROCESSABLE_ENTITY, {"detail": str(error)})
+                except (ValueError, TypeError):
+                    return self.reply(HTTPStatus.BAD_REQUEST, {"detail": "Cuerpo inválido"})
+                return self.reply(HTTPStatus.CREATED, result)
+            return self.reply(HTTPStatus.NOT_FOUND, {"detail": "Ruta no encontrada"})
+
+    return Handler
+
+
+def main(argv=None):
+    import eureka_nacional_en01 as runner
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8010)
+    args = parser.parse_args(argv)
+    forbidden = []
+    try:
+        from public_procurement.licitaciones_cdp.configuration import resolve_profile_id
+
+        forbidden.append(resolve_profile_id(None))
+    except Exception:  # noqa: S110 - no configured profile is fine offline
+        pass
+    store = Store(runner.OUTPUT_ROOT)
+    store.load()
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store, forbidden))
+    print(f"API nacional (solo lectura local) en http://127.0.0.1:{args.port}{PREFIX}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

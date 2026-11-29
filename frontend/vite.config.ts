@@ -5,7 +5,8 @@ export default defineConfig({
   plugins: [react()],
   server: {
     // En desarrollo la SPA llama a la API local sin CORS.
-    proxy: { "/api": "http://localhost:8000" },
+    // La API nacional (solo lectura local) va antes que la API de Regional.
+    proxy: { "/api/nacional": "http://127.0.0.1:8010", "/api": "http://localhost:8000" },
   },
   test: {
     environment: "jsdom",

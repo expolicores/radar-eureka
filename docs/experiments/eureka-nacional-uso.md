@@ -163,3 +163,31 @@ listado reciente, aceptada y del perfil configurado. Si no la encuentra, se
 detiene con `session_not_ready` sin gastar créditos. El preflight pasivo sólo
 observa peticiones GET y no puede confirmar el token que el proveedor exige para
 el listado.
+
+## 7. Interfaz «UCa Nacional sin experiencia»
+
+```powershell
+& $eureka interfaz
+```
+
+Arranca dos procesos locales y abre el navegador en
+`http://localhost:5174/eureka/nacional`:
+
+- la API nacional local, en `127.0.0.1:8010`;
+- la copia nacional del frontend, en el puerto 5174.
+
+Eureka Regional sigue en su propio puerto (5173) y no se modifica.
+
+La pestaña muestra los datos almacenados del panel nacional:
+
+- vistas «Requieren atención», «Abiertos», «Vigencia por confirmar»,
+  «Histórico» y «Descartes»;
+- búsqueda, filtros, orden y detalle;
+- enlace al expediente SECOP;
+- registro de revisiones humanas con el mecanismo nacional;
+- propuesta de lote en solo lectura;
+- botón «Regenerar panel (sin conexión)».
+
+Abrirla o filtrar no consulta Licitaciones.info, no descarga documentos
+y no gasta créditos. La primera vez enlaza las dependencias del frontend
+de Regional, sin modificarlas.
