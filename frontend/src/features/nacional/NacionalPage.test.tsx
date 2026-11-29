@@ -224,9 +224,11 @@ it("lists the new candidates of the latest run with their traceability dates", a
   renderWithProviders(<App />, { route: "/eureka/nacional?view=new" });
 
   const rows = await screen.findAllByRole("row");
-  expect(
-    within(rows[1]!).getByText("Candidato nuevo — pendiente de análisis documental"),
-  ).toBeInTheDocument();
+  // «Nuevo» is a separate badge; the label is the real finding state.
+  expect(within(rows[1]!).getByText("Nuevo")).toBeInTheDocument();
+  expect(within(rows[1]!).getByText("Pendiente de análisis documental")).toBeInTheDocument();
+  expect(screen.getByText(/1 de 78 procesos nuevos en total/)).toBeInTheDocument();
+  expect(screen.getByText(/descubrimiento más reciente primero/)).toBeInTheDocument();
   expect(within(rows[1]!).getByText(/Descubierto el 29\/11\/2026/)).toBeInTheDocument();
   expect(within(rows[1]!).getByText("Ingresó a revisión: Aún no")).toBeInTheDocument();
   expect(within(rows[1]!).getByText("Sin inventario")).toBeInTheDocument();
@@ -247,4 +249,66 @@ it("lists the new candidates of the latest run with their traceability dates", a
     await screen.findByText("Ingresó a revisión: No disponible (anterior al registro)"),
   ).toBeInTheDocument();
   expect(screen.getByText(/Descubierto el 27\/11\/2026/)).toBeInTheDocument();
+});
+
+it("changes a label from the list through a human review with controlled supersede", async () => {
+  const reviewed = { ...durania, human: { ...durania.human } };
+  const posts: Record<string, unknown>[] = [];
+  mockApi((url, init) => {
+    const request = init as unknown as Request;
+    if (url.pathname === `/api/nacional/reviews/${durania.key}` && request.method === "POST") {
+      posts.push({});
+      return { process: reviewed };
+    }
+    if (url.pathname === "/api/nacional/processes")
+      return { items: [durania, uncertain], total: 2, page: 1, page_size: 25 };
+    return undefined;
+  });
+  const fetchMock = vi.mocked(fetch);
+  renderWithProviders(<App />, { route: "/eureka/nacional" });
+  const rows = await screen.findAllByRole("row");
+
+  // The automated finding stays visible next to the human label.
+  expect(within(rows[1]!).getByText(/Hallazgo automático/)).toBeInTheDocument();
+  await userEvent.click(within(rows[1]!).getByRole("button", { name: "Cambiar etiqueta" }));
+  const form = screen.getByRole("form", { name: `Cambiar etiqueta de ${durania.key}` });
+  // Same conclusion without a note would only duplicate the review.
+  await userEvent.click(within(form).getByLabelText(/Confirmo que no exige experiencia/));
+  expect(within(form).getByRole("button", { name: "Registrar conclusión" })).toBeDisabled();
+  await userEvent.click(within(form).getByLabelText(/No se pudo determinar/));
+  expect(within(form).getByText(/Sustituye tu conclusión anterior/)).toBeInTheDocument();
+  await userEvent.type(within(form).getByLabelText(/Evidencia/), "Anexo 1 p. 4");
+  await userEvent.click(within(form).getByRole("button", { name: "Sustituir conclusión" }));
+
+  await waitFor(() => expect(posts).toHaveLength(1));
+  const post = fetchMock.mock.calls.map(([r]) => r as Request).find((r) => r.method === "POST")!;
+  expect(await post.clone().json()).toEqual({
+    experience: "undetermined",
+    note: "",
+    evidence: ["Anexo 1 p. 4"],
+    supersede: true,
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole("form", { name: /Cambiar etiqueta/ })).not.toBeInTheDocument(),
+  );
+});
+
+it("uses the most recent first order by default and keeps the closing-date option", async () => {
+  const fetchMock = mockApi();
+  renderWithProviders(<App />, { route: "/eureka/nacional" });
+  await screen.findAllByRole("row");
+
+  expect(screen.getByText(/ingreso a revisión más reciente primero/)).toBeInTheDocument();
+  const first = fetchMock.mock.calls
+    .map(([r]) => new URL(r.url))
+    .find((u) => u.pathname === "/api/nacional/processes")!;
+  expect(first.searchParams.get("sort")).toBeNull();
+  await userEvent.selectOptions(screen.getByLabelText("Orden"), "deadline");
+  await waitFor(() => {
+    const last = fetchMock.mock.calls
+      .map(([r]) => new URL(r.url))
+      .filter((u) => u.pathname === "/api/nacional/processes")
+      .at(-1)!;
+    expect(last.searchParams.get("sort")).toBe("deadline");
+  });
 });

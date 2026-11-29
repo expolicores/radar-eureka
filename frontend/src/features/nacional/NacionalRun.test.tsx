@@ -208,13 +208,15 @@ it("a finished run shows counts and never claims an uncovered window", async () 
   renderWithProviders(<NacionalRun />);
 
   expect(await screen.findByText("Finalizada")).toBeInTheDocument();
-  expect(screen.getByText(/5 nuevos · 75 ya conocidos · 1 candidatos nuevos/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/5 nuevos · 75 ya conocidos · 1 nuevos que superaron los filtros comerciales/),
+  ).toBeInTheDocument();
   expect(screen.getByText(/créditos: 2/)).toBeInTheDocument();
   expect(screen.getByText(/no alcanzó el inicio de la ventana de 3 días/)).toBeInTheDocument();
   expect(
     screen.queryByText(/alcanzó el inicio de la ventana de 3 días\.$/),
   ).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Ver el candidato nuevo" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "Ver el nuevo" })).toHaveAttribute(
     "href",
     "/eureka/nacional?view=new",
   );

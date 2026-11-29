@@ -3,6 +3,7 @@
 import json
 import sys
 import threading
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
 from http.server import ThreadingHTTPServer
@@ -153,3 +154,146 @@ def test_api_exposes_the_new_view_with_dates(tmp_path):
     assert "review_entered_at" in item
     assert summary["views"]["new"] == 2
     assert summary["latest_discovery"]["new_candidates"] == ["CO1.NTC.3", "CO1.NTC.5"]
+
+
+# ------------------------------------------------------------ order, overlap and human labels
+
+
+def serve(tmp_path, root, reviews=()):
+    registry = tmp_path / "reviews.json"
+    write(
+        registry,
+        {"schema": "eureka-nacional-human-reviews/v1", "purpose": "x", "reviews": list(reviews)},
+    )
+    store = api.Store(root, registry)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), api.make_handler(store, []))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd, f"http://127.0.0.1:{httpd.server_address[1]}/api/nacional", registry
+
+
+def get(base, path):
+    with urllib.request.urlopen(base + path) as response:  # noqa: S310 - local test server
+        return json.loads(response.read())
+
+
+def post(base, path, body):
+    request = urllib.request.Request(  # noqa: S310 - local test server
+        base + path,
+        data=json.dumps(body).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json", "X-Eureka-Nacional": "1"},
+    )
+    try:
+        with urllib.request.urlopen(request) as response:  # noqa: S310
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read())
+
+
+def uncertain_result(number):
+    return {
+        "process_reference": f"ref:{number}",
+        "status": "not_resolved",
+        "review_category": "documentary_silence",
+        "documents": [],
+    }
+
+
+def build_with_attention(tmp_path):
+    root = build(tmp_path)
+    # Process 3 (new in the latest run) and process 2 (older) get an uncertain analysis.
+    write(
+        root / "en01-new" / "validation_results.json",
+        {"results": [uncertain_result(3), uncertain_result(2)]},
+    )
+    return root
+
+
+def test_default_order_is_most_recent_first_per_view(tmp_path):
+    root = build(tmp_path)
+    panel.write_panel(root, panel.consolidate(root, now=NOW, reviews=[]), clock=NOW)
+    httpd, base, _ = serve(tmp_path, root)
+    try:
+        opened = [i["key"] for i in get(base, "/processes?view=open")["items"]]
+        by_deadline = [i["key"] for i in get(base, "/processes?view=open&sort=deadline")["items"]]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+    # Discovered on 29-11 first (3, 4 if visible), then 26-11 (1, 2).
+    assert opened.index("CO1.NTC.3") < opened.index("CO1.NTC.1")
+    assert opened.index("CO1.NTC.3") < opened.index("CO1.NTC.2")
+    assert sorted(by_deadline) == sorted(opened)  # same rows, closing-date option kept
+
+
+def test_attention_orders_known_entries_first_then_discovery_without_inventing_dates():
+    rows = [
+        {"key": "a", "review_entered_at": None, "first_seen_at": "2026-11-20T10:00-05:00"},
+        {
+            "key": "b",
+            "review_entered_at": "2026-11-29T09:00-05:00",
+            "first_seen_at": "2026-11-01T10:00-05:00",
+        },
+        {"key": "c", "review_entered_at": None, "first_seen_at": "2026-11-28T10:00-05:00"},
+    ]
+    rows.sort(key=api.recent_key("attention"))
+
+    assert [r["key"] for r in rows] == ["b", "c", "a"]
+    assert rows[1]["review_entered_at"] is None
+
+
+def test_a_new_process_can_also_require_attention_without_duplicates(tmp_path):
+    root = build_with_attention(tmp_path)
+    panel.write_panel(root, panel.consolidate(root, now=NOW, reviews=[]), clock=NOW)
+    httpd, base, _ = serve(tmp_path, root)
+    try:
+        new = [i["key"] for i in get(base, "/processes?view=new")["items"]]
+        attention = [i["key"] for i in get(base, "/processes?view=attention")["items"]]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+    assert "CO1.NTC.3" in new
+    assert "CO1.NTC.3" in attention
+    assert len(new) == len(set(new))
+    assert len(attention) == len(set(attention))
+
+
+def test_label_change_uses_reviews_with_controlled_supersede(tmp_path):
+    root = build_with_attention(tmp_path)
+    panel.write_panel(root, panel.consolidate(root, now=NOW, reviews=[]), clock=NOW)
+    httpd, base, registry = serve(tmp_path, root)
+    try:
+        before = get(base, "/processes/CO1.NTC.3")
+        status, first = post(
+            base, "/reviews/CO1.NTC.3", {"experience": "undetermined", "note": "Anexo ilegible"}
+        )
+        status_conflict, _ = post(base, "/reviews/CO1.NTC.3", {"experience": "no_requirement"})
+        status_ok, second = post(
+            base,
+            "/reviews/CO1.NTC.3",
+            {"experience": "no_requirement", "supersede": True, "evidence": ["Invitación p. 2"]},
+        )
+        attention = [i["key"] for i in get(base, "/processes?view=attention")["items"]]
+        new = [i["key"] for i in get(base, "/processes?view=new")["items"]]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+    assert before["group"] == "uncertain"
+    assert status == 201
+    assert first["process"]["group"] == "human_undetermined"
+    assert status_conflict == 422  # never overwritten silently
+    assert status_ok == 201
+    after = second["process"]
+    assert after["group"] == "human_favorable"
+    # The automated result stays separate and unchanged.
+    assert after["analysis"]["status"] == before["analysis"]["status"] == "not_resolved"
+    assert after["analysis"]["finding"] == "uncertain"
+    stored = json.loads(registry.read_text(encoding="utf-8"))["reviews"]
+    assert len(stored) == 2
+    assert stored[1]["supersedes"] == [stored[0]["review_id"]]
+    assert all(r["system_verified"] is False for r in stored)
+    # Reviewed: no longer pending in attention, still listed among the new ones.
+    assert "CO1.NTC.3" not in attention
+    assert "CO1.NTC.3" in new

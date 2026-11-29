@@ -50,6 +50,7 @@ GROUPS = {
     "confirmed": (1, "Hallazgo confirmado"),
     "priority_review": (2, "Prioritario para revisión humana"),
     "uncertain": (3, "Hallazgo con incertidumbre"),
+    "human_undetermined": (3, "Incertidumbre confirmada por revisión humana"),
     "not_analyzed": (4, "Pendiente de análisis documental"),
     "experience_indications": (5, "Indicios de experiencia exigida"),
     "experience_required": (6, "Experiencia exigida"),
@@ -688,6 +689,9 @@ def visible_group(record):
         return "human_favorable"
     if human == "experience_requirement_found":
         return "human_requirement"
+    if human == "undetermined":
+        # The operator could not decide either: uncertainty kept, now with a human review.
+        return "human_undetermined"
     analysis = record.get("analysis")
     return analysis["finding"] if analysis else "not_analyzed"
 

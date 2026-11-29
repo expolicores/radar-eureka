@@ -34,7 +34,7 @@ PAGE_SIZE = 25
 MAX_PAGE_SIZE = 100
 CSRF_HEADER = "X-Eureka-Nacional"
 VIEWS = ("new", "attention", "open", "validity_review", "history", "excluded")
-SORTS = ("priority", "deadline", "amount_desc", "amount_asc", "published_desc")
+SORTS = ("recent", "priority", "deadline", "amount_desc", "amount_asc", "published_desc")
 LIST_FIELDS = (
     "key",
     "source",
@@ -169,6 +169,26 @@ def matches(record, params):
     return not (params.get("urgent") == "true" and not record.get("urgent"))
 
 
+def recent_key(view):
+    """Most recent first. Attention: entry into review, then discovery for older records whose
+    original entry date is unknown (never invented)."""
+
+    def stamp(value):
+        try:
+            return -datetime.fromisoformat(value).timestamp() if value else float("inf")
+        except ValueError:
+            return float("inf")
+
+    if view == "attention":
+        return lambda r: (
+            stamp(r.get("review_entered_at")),
+            stamp(r.get("first_seen_at")),
+            r.get("deadline_at") or "9999",
+            r["key"],
+        )
+    return lambda r: (stamp(r.get("first_seen_at")), r.get("deadline_at") or "9999", r["key"])
+
+
 def sort_key(sort):
     def amount(record):
         try:
@@ -208,8 +228,10 @@ def summary_item(record):
 def list_processes(store, params):
     panel = store.load()
     rows = [r for r in panel["records"] if matches(r, params)]
-    sort = params.get("sort", "priority")
-    rows.sort(key=sort_key(sort if sort in SORTS else "priority"), reverse=sort == "published_desc")
+    sort = params.get("sort") or "recent"
+    sort = sort if sort in SORTS else "recent"
+    key = recent_key(params.get("view", "attention")) if sort == "recent" else sort_key(sort)
+    rows.sort(key=key, reverse=sort == "published_desc")
     try:
         page = max(1, int(params.get("page", 1)))
         size = min(MAX_PAGE_SIZE, max(1, int(params.get("page_size", PAGE_SIZE))))
