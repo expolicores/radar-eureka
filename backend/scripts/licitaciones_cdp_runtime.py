@@ -37,6 +37,7 @@ class CandidateError(SpikeError):
         "cdp_unavailable": 10,
         "invalid_tab": 11,
         "session_expired": 12,
+        "session_not_ready": 12,
         "profile_unavailable": 13,
         "invalid_get_info": 14,
         "preflight_failed": 15,

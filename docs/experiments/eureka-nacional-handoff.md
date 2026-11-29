@@ -1796,3 +1796,17 @@ No hace falta el estudio previo.
   ejecutar.
 - Frecuencia: 18 páginas y 30 créditos bastan, pero la frescura del
   feed limita. Hay que medirla antes de programar la hora diaria.
+
+### Ajustes mínimos tras el piloto recurrente
+
+- El 28-11 fue sábado. No se afirma retraso del proveedor.
+- Carurú: revisión humana «exige experiencia».
+- Verificación de sesión sin peticiones (`session_not_ready`) antes del
+  primer POST: exige una consulta reciente, aceptada y del perfil
+  configurado en la pestaña de Contratos. Verificada en solo lectura
+  sobre el Edge real.
+- Cobertura separada en profundidad, aviso más reciente e intervalo sin
+  avisos.
+- Lunes 30-11: 32 candidatos sin revisar. Propuesta de búsqueda a las
+  07:30 con `--recent-days 3`, pendiente de autorización.
+- Suite: 1132 pruebas aprobadas.

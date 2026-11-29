@@ -145,3 +145,21 @@ página en el navegador (F5). Para regenerarlo a mano:
   `COMPRAS PUBLICAS\backend\.venv`. Solo se usa, no se modifica. Para
   usar otro intérprete, defina `$env:EUREKA_PYTHON`.
 - Tesseract en `C:\Program Files\Tesseract-OCR` (solo para el paso 5).
+
+## 6. Antes de una búsqueda real autorizada
+
+La búsqueda real de oportunidades siempre requiere una autorización expresa. Antes
+de lanzarla:
+
+1. Cierre el Edge dedicado y ábralo con el script de siempre (perfil
+   `EurekaNacional\EdgeCDP`, puerto 9232). Deje una sola pestaña, en Contratos.
+2. Inicie sesión si se la pide y compruebe que el perfil seleccionado es el
+   configurado.
+3. **Pagine a mano el listado** (por ejemplo, a la página 2) como mucho 15
+   minutos antes de la búsqueda.
+
+La búsqueda verifica sin ninguna petición que la pestaña tenga una consulta del
+listado reciente, aceptada y del perfil configurado. Si no la encuentra, se
+detiene con `session_not_ready` sin gastar créditos. El preflight pasivo sólo
+observa peticiones GET y no puede confirmar el token que el proveedor exige para
+el listado.

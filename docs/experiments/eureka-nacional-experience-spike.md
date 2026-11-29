@@ -8370,3 +8370,99 @@ máximo.
     lunes;
   - si se actualiza durante el día, conviene la de las 16:30.
 - No se programó nada.
+
+### Ajustes mínimos tras el piloto recurrente (sin consultas reales)
+
+**Corrección de fechas:** el 28-11-2026 fue **sábado**. El tramo sin
+avisos (después del viernes 27-11 a las 18:25) puede ser baja
+actividad de fin de semana. No hay evidencia de retraso del proveedor,
+y la frase anterior de «día hábil» queda corregida.
+
+#### Carurú
+
+- Revisión humana registrada con el comando (`e2dab474…`): «exige
+  experiencia contractual».
+- Es desfavorable para la búsqueda. El estado formal se conserva aparte.
+- Sale de «Requieren atención» y no se le dedican más recursos.
+
+#### Verificación de sesión
+
+- Causa: el preflight pasivo da la sesión por válida con dos peticiones
+  GET en una pestaña temporal (el documento de Contratos y
+  `get-config-user`). El listado del feed es un POST cuyo token valida
+  el proveedor. En los dos intentos fallidos, el GET de configuración
+  respondió y el primer POST fue rechazado (401 o 419). No existe una
+  verificación definitiva sin una petición POST pagada.
+- Mejora (`require_session_ready`, sin peticiones):
+  - antes del primer POST, la búsqueda lee en la pestaña de Contratos
+    sólo metadatos del navegador (tiempos y estado de las peticiones
+    de listado, presencia del token en la página, perfil de la URL),
+    nunca valores de tokens ni cookies;
+  - exige una consulta del listado aceptada (HTTP 200), del perfil
+    configurado y de hace como mucho 15 minutos;
+  - si no la hay, si la última fue rechazada o si aparece otro perfil,
+    se detiene con `session_not_ready`, sin gastar créditos.
+  - No automatiza el inicio de sesión ni debilita el perfil único.
+- Verificada en solo lectura sobre el Edge real: 10 consultas de
+  listado registradas, la última aceptada y del perfil configurado,
+  hace 23 minutos. Veredicto «no lista» (demasiado antigua), que es
+  correcto.
+- Pruebas: 16 (token vencido o rechazado, sesión válida, cambio de
+  perfil, cierre seguro sin peticiones ni marcador, cobertura).
+
+#### Medición de cobertura
+
+Cada búsqueda registra ahora en `processes.json` (`coverage`):
+
+- inicio y fin de la ventana;
+- si la paginación alcanzó el inicio de la ventana;
+- el aviso más antiguo y el más reciente observados;
+- las horas sin avisos observados;
+- `provider_delay: not_asserted_without_evidence`.
+
+Aplicado al piloto (`en01-w97o317u`):
+
+- la paginación alcanzó el inicio de la ventana;
+- avisos observados del 26-11 00:00 al 27-11 18:25;
+- 27 horas sin avisos observados (viernes 18:25 → sábado 21:27);
+- sin afirmar retraso del proveedor.
+
+#### Preparación del lunes 30-11
+
+Hay 32 candidatos abiertos que cierran el lunes, sin revisión humana,
+sin exigencia ni indicios de experiencia y que son procedimientos de
+contratación (25 sin análisis y 7 inciertos).
+
+Los de cierre temprano con bienes claros:
+
+| Cierre | Proceso | Prioridad | Categoría | Estado |
+|---|---|---|---|---|
+| 08:00 | secop1:26-13-14850224 (Córdoba) | A, bienes | Papelería | Sin inventario |
+| 08:00 | secop1:26-13-14850738 (Casanare) | A, bienes | Dotación | Sin inventario |
+| 09:00 | CO1.NTC.11270625 (Cundinamarca) | A, bienes | Papelería, aseo y cafetería | Incierto, lectura parcial |
+| 09:00 | secop1:26-13-14853244 (Boyacá) | A, revisable | Equipos de cómputo | Incierto, rector bloqueado por tamaño |
+| 09:00 | CO1.NTC.11287180 y CO1.NTC.11287703 (Tame, Arauca) | B, bienes | Menaje y mobiliario | Sin inventario |
+| 10:00 | CO1.NTC.11271385 (Antioquia) | A, bienes | Equipos tecnológicos | Sin inventario |
+| 10:30 | CO1.NTC.11282085 (Boyacá) | A, bienes | Mobiliario y dotación | Incierto, analizado |
+
+- Con cierres antes de las 10:30, ninguna cadena de inventario y
+  descarga terminaría a tiempo sin operar el domingo. Lo práctico es
+  revisarlos manualmente desde el enlace del panel.
+- Se excluyen los procesos con exigencia confirmada (Cómbita, Coyaima,
+  Tumaco, Carurú, entre otros) y los ya revisados.
+
+#### Propuesta de la siguiente búsqueda (requiere autorización)
+
+- Lunes 30-11, hacia las 07:30.
+- Parámetros: `--exploratory --discovery-only --include-secop1
+  --processes 15 --discovery-pages 18 --recent-days 3`, que cubre desde
+  el viernes 27-11 a las 07:30 e incluye el último aviso observado.
+- Límites: 30 créditos, 360 s y parada `window_start_reached`.
+- Pasos previos:
+  1. relanzar el Edge dedicado;
+  2. paginar a mano como mucho 15 minutos antes;
+  3. preflight;
+  4. la verificación de preparación de la sesión se aplica sola.
+- Costo esperado: unas 6 a 10 páginas, es decir, 8 a 12 créditos.
+
+Suite: 1132 pruebas aprobadas y 11 omitidas.

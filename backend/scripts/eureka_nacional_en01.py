@@ -7,6 +7,7 @@ import re
 import tempfile
 import time
 from collections import Counter, deque
+from datetime import datetime, timedelta
 from itertools import islice
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
@@ -230,6 +231,101 @@ def page_window(page_dates, recent_days, now):
         "older_than_window": older,
         "past_window_start": len(dated) >= WINDOW_START_MIN_DATED
         and older >= WINDOW_START_SHARE * len(dated),
+    }
+
+
+# A successful app feed request in the habitual tab, recent and for the configured profile,
+# is the only zero-cost evidence that its in-page token is accepted by the provider for POSTs
+# (the passive preflight only sees GETs: the page document and the user configuration).
+READINESS_MAX_AGE_SECONDS = 900
+READINESS_SCRIPT = """({profile}) => {
+  const feed = performance.getEntriesByType('resource').filter(e => {
+    try { const u = new URL(e.name);
+      return u.origin === location.origin && u.pathname.startsWith('/cliente/contratos/get-info/');
+    } catch (err) { return false; }
+  });
+  const last = feed[feed.length - 1];
+  const profiles = new Set(feed.map(e => new URL(e.name).searchParams.get('perfiles')));
+  return {
+    origin_ok: location.origin === 'https://col.licitaciones.info',
+    client_ready: typeof window.axios?.request === 'function',
+    csrf_meta: !!document.querySelector('meta[name="csrf-token"]')?.content,
+    feed_requests_seen: feed.length,
+    other_profile_seen: [...profiles].some(value => value !== profile),
+    buffer_full: performance.getEntriesByType('resource').length >= 250,
+    last_feed: last ? {
+      seconds_ago: Math.round((performance.now() - last.responseEnd) / 1000),
+      status: typeof last.responseStatus === 'number' ? last.responseStatus : null,
+      profile_matches: new URL(last.name).searchParams.get('perfiles') === profile,
+    } : null,
+  };
+}"""
+
+
+def session_readiness(state):
+    """Decide from the tab state (booleans and ages only; no token or cookie value)."""
+    last = state.get("last_feed") or {}
+    if not state.get("origin_ok") or not state.get("client_ready"):
+        reason = "invalid_tab"
+    elif state.get("other_profile_seen") or (last and last.get("profile_matches") is False):
+        reason = "profile_changed"
+    elif not last:
+        reason = "buffer_full_reload_tab" if state.get("buffer_full") else "no_recent_feed_request"
+    elif last.get("status") != 200:
+        reason = "last_feed_request_rejected" if last.get("status") else "feed_status_unavailable"
+    elif last.get("seconds_ago", READINESS_MAX_AGE_SECONDS + 1) > READINESS_MAX_AGE_SECONDS:
+        reason = "feed_request_too_old"
+    elif not state.get("csrf_meta"):
+        reason = "csrf_meta_missing"
+    else:
+        reason = None
+    return {
+        "ready": reason is None,
+        "reason": reason,
+        **{k: state.get(k) for k in ("feed_requests_seen", "buffer_full", "csrf_meta")},
+        "last_feed": {k: last.get(k) for k in ("seconds_ago", "status")} if last else None,
+    }
+
+
+def require_session_ready(page, profile_id):
+    """Stop before any paid request unless the habitual tab shows a recent successful feed
+    request for the configured profile (the operator paginates the Contratos list by hand)."""
+    verdict = session_readiness(page.evaluate(READINESS_SCRIPT, {"profile": str(profile_id)}))
+    if not verdict["ready"]:
+        raise CandidateError(
+            "session_not_ready",
+            "La pestaña Contratos no muestra una consulta reciente y aceptada del perfil "
+            f"configurado ({verdict['reason']}). Pagine a mano el listado y vuelva a ejecutar.",
+        )
+    return verdict
+
+
+def coverage_summary(discovery, now, recent_days):
+    """Separate pagination depth, newest notice and the interval without observed notices.
+    Never asserts a provider delay: an empty interval may be low activity (weekends)."""
+    window_start = now - timedelta(days=recent_days)
+    published = []
+    for process in discovery.get("processes", []):
+        try:
+            moment = datetime.fromisoformat(str(process.get("published_at")))
+        except ValueError:
+            continue
+        published.append(moment if moment.tzinfo else moment.replace(tzinfo=now.tzinfo))
+    newest = max(published) if published else None
+    oldest = min(published) if published else None
+    depth_reached = discovery.get("stop_reason") in {"window_start_reached", "provider_end"} or (
+        oldest is not None and oldest <= window_start
+    )
+    return {
+        "window_start": window_start.isoformat(timespec="minutes"),
+        "window_end": now.isoformat(timespec="minutes"),
+        "pagination_depth_reached_window_start": bool(depth_reached),
+        "oldest_published_seen": oldest.isoformat(timespec="minutes") if oldest else None,
+        "newest_published_seen": newest.isoformat(timespec="minutes") if newest else None,
+        "interval_without_observed_notices_hours": round((now - newest).total_seconds() / 3600, 1)
+        if newest
+        else None,
+        "provider_delay": "not_asserted_without_evidence",
     }
 
 
@@ -1279,8 +1375,14 @@ def run(client, args, settings, output, *, now=None, profile=None, locations=Non
             raise BudgetReached("download_close_unverified")
         resume = getattr(args, "resume_snapshot", None)
         if resume is None:
+            if getattr(client, "page", None) is not None:
+                # Zero-request readiness of the habitual tab before any paid feed request.
+                discovery["session_readiness"] = require_session_ready(
+                    client.page, client.profile_id
+                )
             check_session(client, client.profile_id, aggregator=True)
             sample = discover(client, args, now, discovery, profile, locations)
+            discovery["coverage"] = coverage_summary(discovery, now, args.recent_days)
             if discovery_only:
                 discovery["mode"] = "discovery_only"
                 sample = []  # selection is recorded; nothing is inventoried or downloaded

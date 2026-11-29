@@ -99,6 +99,24 @@
       "supersedes": [],
       "system_verified": false,
       "review_id": "86f7dea925d0f0bb"
+    },
+    {
+      "identifiers": [
+        "secop1:26-13-14853223",
+        "26-13-14853223"
+      ],
+      "recorded_on": "2026-11-28",
+      "recorded_at": "2026-11-28T21:47:03-05:00",
+      "reviewer": "titular EN-01",
+      "observation": "experience_requirement_found",
+      "commercial_assessment": null,
+      "documents_reviewed": [],
+      "evidence": [],
+      "note": "Revision humana del titular (28-11): el proceso exige experiencia contractual. Desfavorable para la busqueda de contratos sin experiencia. Sin mas OCR ni adquisiciones. El estado formal del clasificador se conserva aparte.",
+      "source": "eureka_nacional_reviews.py",
+      "supersedes": [],
+      "system_verified": false,
+      "review_id": "e2dab47484c7334a"
     }
   ]
 }
