@@ -191,3 +191,54 @@ La pestaña muestra los datos almacenados del panel nacional:
 Abrirla o filtrar no consulta Licitaciones.info, no descarga documentos
 y no gasta créditos. La primera vez enlaza las dependencias del frontend
 de Regional, sin modificarlas.
+
+## 8. Botón «Ejecutar búsqueda nacional»
+
+El botón está en la pestaña «UCa Nacional sin experiencia». Lanza **una** búsqueda
+de solo descubrimiento con el motor nacional ya validado. El servidor fija todos
+los parámetros; el navegador solo envía la confirmación:
+
+- toda Colombia, SECOP I y SECOP II, perfil comercial vigente;
+- ventana de 3 días contados desde el inicio de la corrida;
+- hasta 18 páginas, 30 créditos y 360 segundos (corte forzoso a los 480 s);
+- sin inventarios, descargas, streaming ni envíos documentales.
+
+Pasos:
+
+1. Prepare el navegador como en la sección 6: Edge dedicado, una sola pestaña en
+   Contratos, sesión iniciada a mano y el listado paginado a mano hace menos de
+   15 minutos.
+2. Pulse «Ejecutar búsqueda nacional». La comprobación no gasta créditos. Revisa
+   el Edge en el puerto 9232, la pestaña única, la ausencia de marcador
+   preventivo, el preflight pasivo (sesión y perfil único) y la consulta reciente
+   aceptada. Si algo falla, muestra qué hacer y no permite ejecutar.
+3. Revise el resumen y pulse «Confirmar ejecución». La confirmación vale para una
+   sola corrida y vence a los 10 minutos. Un doble clic, una recarga o una
+   segunda pestaña no inician otra corrida. Mientras hay una en curso, el botón
+   queda bloqueado.
+4. Mientras corre, la pantalla muestra las páginas procesadas y los avisos
+   recibidos. Al terminar muestra:
+   - los créditos usados;
+   - los procesos únicos, cuántos son nuevos y cuántos ya se conocían;
+   - los candidatos nuevos;
+   - el periodo realmente observado.
+
+   Si la corrida termina bien, el panel se regenera sin conexión y aparece el
+   enlace a «Requieren atención».
+
+Si la paginación no llegó al inicio de la ventana, la pantalla lo dice: la
+ventana **no** se da por cubierta. Si la corrida se detiene (por ejemplo, con
+`session_not_ready` o al vencer la sesión), el resultado queda guardado con el
+motivo y **no** se reintenta. Cada registro se guarda en `panel/ui_runs/`, con:
+
+- el inicio y el fin;
+- el estado;
+- los créditos;
+- las páginas;
+- la cobertura;
+- los códigos de error.
+
+No se guardan cookies, tokens ni identificadores de perfil.
+
+Por la propia arquitectura, el backend Regional (8000) no participa. Los botones
+«Operación» y «Licitaciones.info (CDP)» de Regional siguen funcionando igual.
