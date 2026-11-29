@@ -1776,3 +1776,6 @@ No hace falta el estudio previo.
   señal, la cláusula y la página, los faltantes, el cierre, el enlace y
   el motivo.
 - Suite: 1116 pruebas aprobadas.
+- Carurú: invitación adquirida en el segundo intento (1 POST, 2,08 MB,
+  cierre seguro). Escaneada de 43 páginas, 12 leídas, sin cláusulas en
+  lo leído. Queda incierto y en «Requieren atención».

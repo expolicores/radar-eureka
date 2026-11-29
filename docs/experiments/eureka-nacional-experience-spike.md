@@ -8246,3 +8246,24 @@ Suite: 1113 pruebas aprobadas y 11 omitidas.
   aparecen ahí, pero siguen en sus pestañas. El OCR focalizado se lee de
   archivos separados y nunca cambia la clasificación.
 - Pruebas: 3 nuevas. Suite: 1116 aprobadas y 11 omitidas.
+
+#### Carurú: invitación adquirida en el segundo intento
+
+- Nuevo inicio de sesión manual y preflight del trabajador listo
+  (sesión válida, perfil único). Confirmación del titular del hash
+  `c8e918b62a58d6ca743712c794b64c6e00c4ee6283f9081751292a8a6b8f094d`.
+- Resultado: 1 POST, invitación guardada.
+  - 2.076.876 bytes, firma y fin de PDF, 2,3 s.
+  - SHA-256 `8ec838ab6f0b7e8b78e2a18ed93670f930d2e58eb7d957e8d5334cbede429e66`.
+  - Cierre seguro y marcador liberado.
+- Análisis offline:
+  - invitación escaneada de 43 páginas, 12 leídas por OCR con el plan
+    ordinario;
+  - sin cláusula de experiencia ni lista habilitante detectada en lo
+    leído;
+  - inventario incompleto por la fila descartada.
+- Resultado: `not_resolved` (`governing_documents_incomplete`) y
+  hallazgo con incertidumbre. Aparece en «Requieren atención» con
+  «Lectura parcial del rector: 12 de 43 páginas».
+- No se hizo OCR adicional: el silencio en lo leído no se interpreta
+  como ausencia de exigencia.
