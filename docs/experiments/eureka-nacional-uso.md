@@ -243,37 +243,81 @@ No se guardan cookies, tokens ni identificadores de perfil.
 Por la propia arquitectura, el backend Regional (8000) no participa. Los botones
 «Operación» y «Licitaciones.info (CDP)» de Regional siguen funcionando igual.
 
-## 9. Nuevos de la última corrida y fechas de trazabilidad
+## 9. Nuevos de la última corrida, etiquetas y orden
 
-Después de una búsqueda, el resumen de la corrida ofrece «Ver los N candidatos
-nuevos». El enlace abre la vista **«Nuevos de la última corrida»**: los candidatos
-comercialmente elegibles que Eureka encontró por primera vez en la corrida de
-descubrimiento más reciente. Aparecen aunque todavía no tengan inventario ni
-análisis documental, y sin importar su vigencia.
+Después de una búsqueda, el resumen de la corrida separa dos cifras: todos los
+procesos nuevos (por ejemplo, 78) y los nuevos que superaron los filtros
+comerciales (por ejemplo, 7). El botón «Ver los N nuevos» abre la vista
+**«Nuevos de la última corrida»**.
 
-«Nuevo» significa nuevo para Eureka, no publicado hoy. Un aviso publicado hace
-días puede ser nuevo si ninguna corrida anterior lo había encontrado.
+«Nuevo» significa que Eureka encontró el proceso por primera vez en la última
+corrida de descubrimiento. No significa «publicado hoy» y no depende del estado
+documental ni de la clasificación de experiencia. Por eso:
 
-En la tabla y en el detalle se muestran tres fechas, en hora de Colombia:
+- **Insignia aparte:** «Nuevo» se muestra junto a la etiqueta real de
+  hallazgo, sin reemplazarla.
+- **Etiqueta real:** cada proceso conserva la que respaldan las reglas y las
+  revisiones, por ejemplo «Pendiente de análisis documental», «Hallazgo con
+  incertidumbre» o «Experiencia exigida».
+- **Vistas que se cruzan:** un proceso nuevo puede aparecer también en
+  «Requieren atención».
 
-- **Descubierto el**: primera corrida que encontró el proceso. Se toma de la
+### Vistas
+
+Las vistas no son categorías excluyentes. Dentro de cada vista no hay
+duplicados, porque se deduplica por identidad SECOP.
+
+- **Nuevos de la última corrida:** lo descrito arriba.
+- **Requieren atención:** procesos con análisis documental, todavía sin revisión
+  humana, con una señal favorable o con incertidumbre. Al registrar una
+  revisión humana, el proceso sale de esta vista y sigue en las demás que le
+  correspondan.
+- **Abiertos, Vigencia por confirmar, Histórico y Descartes:** según la
+  vigencia y el filtro comercial.
+
+### Cambiar la etiqueta de hallazgo
+
+Use «Cambiar etiqueta» en la fila o en el detalle del proceso:
+
+| Decisión | Etiqueta visible |
+|---|---|
+| Confirmo que no exige experiencia | Favorable — confirmado por revisión humana |
+| Confirmo que exige experiencia | Experiencia exigida — confirmada por revisión humana |
+| No se pudo determinar; conservar incertidumbre | Incertidumbre confirmada por revisión humana |
+
+Puede añadir una observación y una evidencia (documento y página). La decisión
+se guarda como revisión humana en el registro nacional.
+
+- Si ya había una conclusión distinta, la interfaz avisa y la nueva la
+  sustituye de forma explícita (`supersede`). La anterior queda en el
+  historial marcada como «sustituida».
+- El estado formal y el hallazgo automático del clasificador no cambian y
+  siguen visibles: en la fila aparecen como «Hallazgo automático» y en el
+  detalle como «Conclusión del clasificador».
+- No se actualizan el MPNE, sus pesos ni las reglas.
+
+### Orden
+
+Por defecto, primero lo más reciente:
+
+- **Nuevos, Abiertos, Vigencia por confirmar, Histórico y Descartes:** por fecha
+  de descubrimiento.
+- **Requieren atención:** por fecha de ingreso a revisión. Los procesos cuya
+  fecha original de ingreso se desconoce van después, ordenados por fecha de
+  descubrimiento. Esa fecha figura como «No disponible» y no se inventa.
+
+El selector «Orden» conserva «Cierre más próximo» y las demás opciones.
+
+### Fechas de trazabilidad
+
+En hora de Colombia:
+
+- **Descubierto el:** primera corrida que encontró el proceso. Se toma de la
   hora de inicio que guarda el motor y no cambia si el proceso se vuelve a
   encontrar.
-- **Ingresó a revisión**: primera vez que el proceso pasó a «Requieren
+- **Ingresó a revisión:** primera vez que el proceso pasó a «Requieren
   atención». Se guarda en `panel/review_entries.json`, un registro de solo
   inserción que empezó el 29-11-2026. Los procesos que ya requerían atención o
-  ya tenían revisión humana antes de esa fecha figuran como «No disponible»,
-  porque la fecha exacta no se puede reconstruir.
-- **Última vez observado**: la corrida de descubrimiento más reciente que lo
+  ya tenían revisión humana antes de esa fecha figuran como «No disponible».
+- **Última vez observado:** la corrida de descubrimiento más reciente que lo
   encontró. Los inventarios y las validaciones no cuentan como observación.
-
-Estados visibles:
-
-- **Candidato nuevo — pendiente de análisis documental**: entró en la última
-  corrida y aún no tiene análisis.
-- **Pendiente de análisis documental**: sin análisis, de corridas anteriores.
-- **Prioritario para revisión humana**.
-- **Hallazgo con incertidumbre**.
-- **Favorable — confirmado por revisión humana**: ya lo confirmó una persona; no
-  es un pendiente de revisión.
-- **Experiencia exigida — confirmada por revisión humana**.
