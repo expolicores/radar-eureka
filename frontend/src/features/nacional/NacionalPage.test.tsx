@@ -95,9 +95,11 @@ it("shows the national tab with favorable human review first and uncertain cases
   ).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "UCa Nacional sin experiencia" })).toBeInTheDocument();
   const rows = await screen.findAllByRole("row");
-  expect(within(rows[1]!).getByText("Favorable — revisión humana")).toBeInTheDocument();
+  expect(
+    within(rows[1]!).getByText("Favorable — confirmado por revisión humana"),
+  ).toBeInTheDocument();
   expect(within(rows[1]!).getByText("No resuelto")).toBeInTheDocument();
-  expect(within(rows[2]!).getByText("Con incertidumbre")).toBeInTheDocument();
+  expect(within(rows[2]!).getByText("Hallazgo con incertidumbre")).toBeInTheDocument();
   expect(within(rows[2]!).getByText("Urgente")).toBeInTheDocument();
   expect(within(rows[1]!).getByRole("link", { name: "Abrir expediente SECOP" })).toHaveAttribute(
     "href",
@@ -176,4 +178,73 @@ it("shows a notice when the national service is down without breaking navigation
   ).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Merecen Revisión" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Operación" })).toBeInTheDocument();
+});
+
+const fresh = {
+  ...durania,
+  key: "CO1.NTC.11283587",
+  entity_name: "MUNICIPIO NUEVO",
+  group: "not_analyzed",
+  documents_status: "sin_inventario",
+  formal_status: null,
+  human,
+  new_in_latest_run: true,
+  first_seen_at: "2026-11-29T01:30-05:00",
+  last_seen_at: "2026-11-29T01:30-05:00",
+  review_entered_at: null,
+  review_entry_basis: null,
+};
+const older = {
+  ...uncertain,
+  first_seen_at: "2026-11-27T16:39-05:00",
+  last_seen_at: "2026-11-29T01:30-05:00",
+  review_entered_at: null,
+  review_entry_basis: "anterior_al_registro",
+};
+
+it("lists the new candidates of the latest run with their traceability dates", async () => {
+  const fetchMock = mockApi((url) => {
+    if (url.pathname === "/api/nacional/summary")
+      return {
+        ...summary,
+        views: { ...summary.views, new: 1 },
+        latest_discovery: {
+          run: "en01-ry402sng",
+          started_at: "2026-11-29T01:30-05:00",
+          new_identities: 78,
+          new_candidates: [fresh.key],
+        },
+      };
+    if (url.pathname === "/api/nacional/processes")
+      return url.searchParams.get("view") === "new"
+        ? { items: [fresh], total: 1, page: 1, page_size: 25 }
+        : { items: [older], total: 1, page: 1, page_size: 25 };
+    return undefined;
+  });
+  renderWithProviders(<App />, { route: "/eureka/nacional?view=new" });
+
+  const rows = await screen.findAllByRole("row");
+  expect(
+    within(rows[1]!).getByText("Candidato nuevo — pendiente de análisis documental"),
+  ).toBeInTheDocument();
+  expect(within(rows[1]!).getByText(/Descubierto el 29\/11\/2026/)).toBeInTheDocument();
+  expect(within(rows[1]!).getByText("Ingresó a revisión: Aún no")).toBeInTheDocument();
+  expect(within(rows[1]!).getByText("Sin inventario")).toBeInTheDocument();
+  expect(screen.getByText(/no publicado hoy/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Nuevos de la última corrida (1)" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const urls = fetchMock.mock.calls.map(([r]) => new URL(r.url));
+  expect(
+    urls.some(
+      (u) => u.pathname === "/api/nacional/processes" && u.searchParams.get("view") === "new",
+    ),
+  ).toBe(true);
+
+  await userEvent.click(screen.getByRole("button", { name: /Requieren atención/ }));
+  expect(
+    await screen.findByText("Ingresó a revisión: No disponible (anterior al registro)"),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/Descubierto el 27\/11\/2026/)).toBeInTheDocument();
 });

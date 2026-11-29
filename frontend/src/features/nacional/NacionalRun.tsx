@@ -79,7 +79,16 @@ function RunResult({ run }: { run: RunRecord }) {
           {!!run.new_eligible?.length && (
             <p className="small">Candidatos nuevos: {run.new_eligible.join(", ")}</p>
           )}
-          <Link className="btn sm primary" to="/eureka/nacional">
+          {!!run.new_eligible?.length && (
+            <>
+              <Link className="btn sm primary" to="/eureka/nacional?view=new">
+                {run.new_eligible.length === 1
+                  ? "Ver el candidato nuevo"
+                  : `Ver los ${run.new_eligible.length} candidatos nuevos`}
+              </Link>{" "}
+            </>
+          )}
+          <Link className="btn sm" to="/eureka/nacional">
             Abrir «Requieren atención»
           </Link>
         </>
