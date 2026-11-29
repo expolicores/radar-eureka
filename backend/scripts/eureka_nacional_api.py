@@ -17,7 +17,7 @@ import argparse
 import json
 import re
 import threading
-from datetime import datetime
+from datetime import date, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -34,6 +34,8 @@ PAGE_SIZE = 25
 MAX_PAGE_SIZE = 100
 CSRF_HEADER = "X-Eureka-Nacional"
 VIEWS = ("new", "attention", "open", "validity_review", "history", "excluded")
+OLD_DOCUMENT_PENDING_CUTOFF = date(2026, 11, 26)
+OPERATIONAL_DOCUMENT_VIEWS = {"open", "validity_review"}
 SORTS = ("recent", "priority", "deadline", "amount_desc", "amount_asc", "published_desc")
 LIST_FIELDS = (
     "key",
@@ -116,6 +118,30 @@ def apply_reviews(records, reviews):
             record["attention"] = panel_module.attention(record)
 
 
+def hide_old_document_pending(record, view, enabled):
+    """A read-only view filter. Approximate discovery dates and any analysis stay visible."""
+    if (
+        not enabled
+        or view not in OPERATIONAL_DOCUMENT_VIEWS
+        or record.get("group") != "not_analyzed"
+        or record.get("first_seen_basis") != "corrida_de_descubrimiento"
+        or (record.get("human") or {}).get("reviewed")
+        or record.get("human_reviews")
+        or record.get("analysis")
+        or record.get("analysis_previous")
+        or record.get("analysis_history")
+        or record.get("documents_status") in {"analizado", "analizado_parcial"}
+    ):
+        return False
+    try:
+        discovered = datetime.fromisoformat(record.get("first_seen_at") or "")
+    except (ValueError, TypeError):
+        return False
+    return discovered.tzinfo is not None and (
+        discovered.astimezone(BOGOTA).date() <= OLD_DOCUMENT_PENDING_CUTOFF
+    )
+
+
 def matches(record, params):
     view = params.get("view", "attention")
     if view == "attention":
@@ -126,6 +152,8 @@ def matches(record, params):
         if not record.get("new_in_latest_run"):
             return False
     elif record.get("view") != view:
+        return False
+    if hide_old_document_pending(record, view, params.get("hide_old_document_pending") == "true"):
         return False
     text = params.get("q", "").strip().lower()
     if (
@@ -246,12 +274,14 @@ def list_processes(store, params):
     }
 
 
-def summary(store):
+def summary(store, *, hide_old_pending=False):
     panel = store.load()
     views = {view: 0 for view in VIEWS}
     options = {"department": set(), "category": set(), "group": set(), "documents": set()}
     for record in panel["records"]:
-        views[record["view"]] = views.get(record["view"], 0) + 1
+        view = record["view"]
+        if not hide_old_document_pending(record, view, hide_old_pending):
+            views[view] = views.get(view, 0) + 1
         views["attention"] += bool(record.get("attention"))
         views["new"] += bool(record.get("new_in_latest_run"))
         options["department"].add(record.get("department") or "")
@@ -382,7 +412,12 @@ def make_handler(store, forbidden=(), runs=None):
             if path is None:
                 return self.reply(HTTPStatus.NOT_FOUND, {"detail": "Ruta fuera de la API nacional"})
             if path == "/summary":
-                return self.reply(HTTPStatus.OK, summary(store))
+                return self.reply(
+                    HTTPStatus.OK,
+                    summary(
+                        store, hide_old_pending=params.get("hide_old_document_pending") == "true"
+                    ),
+                )
             if path == "/processes":
                 return self.reply(HTTPStatus.OK, list_processes(store, params))
             if path == "/next-lot":

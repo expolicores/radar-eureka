@@ -8,6 +8,7 @@ import urllib.request
 from datetime import datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -215,3 +216,80 @@ def test_the_api_module_has_no_provider_client():
     assert "playwright" not in source
     assert "licitaciones.info" not in source.replace("Licitaciones.info", "")
     assert "urllib.request" not in source
+
+
+def pending_record(key, view="open", **data):
+    return {
+        "key": key,
+        "view": view,
+        "group": "not_analyzed",
+        "documents_status": "sin_inventario",
+        "first_seen_at": "2026-11-27T04:59:59Z",
+        "first_seen_basis": "corrida_de_descubrimiento",
+        "last_seen_at": "2026-11-29T10:00:00-05:00",
+        "human": {"reviewed": False},
+        **data,
+    }
+
+
+@pytest.mark.parametrize(
+    ("fields", "hidden"),
+    [
+        ({}, True),  # 26 de noviembre, 23:59:59 en Bogot\u00e1, redescubierto el 29.
+        ({"first_seen_at": "2026-11-27T05:00:00Z", "new_in_latest_run": True}, False),
+        ({"first_seen_at": None}, False),
+        ({"first_seen_at": "2026-11-24"}, False),
+        ({"first_seen_basis": "fecha_de_archivo"}, False),
+        ({"human": {"reviewed": True}}, False),
+        ({"human_reviews": [{"observation": "undetermined"}]}, False),
+        ({"analysis": {"status": "not_resolved"}}, False),
+        ({"analysis_history": [{"status": "not_resolved"}]}, False),
+        ({"documents_status": "analizado_parcial"}, False),
+        ({"group": "uncertain"}, False),
+    ],
+)
+def test_old_document_pending_is_hidden_only_when_all_conditions_match(fields, hidden):
+    record = pending_record("process", **fields)
+    assert api.hide_old_document_pending(record, "open", True) is hidden
+    assert not api.hide_old_document_pending(record, "open", False)
+
+
+def test_old_document_filter_applies_before_pagination_and_preserves_other_views():
+    records = [
+        pending_record("old-open"),
+        pending_record("old-unknown", "validity_review"),
+        pending_record("old-history", "history"),
+        pending_record("old-excluded", "excluded"),
+        pending_record("reviewed", human={"reviewed": True}, attention={"signal": "test"}),
+        pending_record("new", first_seen_at="2026-11-29T10:00-05:00", new_in_latest_run=True),
+    ]
+    original = json.dumps(records)
+    store = SimpleNamespace(load=lambda: {"records": records}, refreshing=False)
+    enabled = {"hide_old_document_pending": "true"}
+    before = api.summary(store)
+    after = api.summary(store, hide_old_pending=True)
+
+    assert before["records"] == after["records"] == 6
+    assert before["views"] == {
+        "open": 3,
+        "validity_review": 1,
+        "history": 1,
+        "excluded": 1,
+        "attention": 1,
+        "new": 1,
+    }
+    assert after["views"] == {**before["views"], "open": 2, "validity_review": 0}
+    page = api.list_processes(store, {**enabled, "view": "open", "page_size": "1", "page": "2"})
+    assert page["total"] == 2
+    assert [item["key"] for item in page["items"]] == ["reviewed"]
+    assert api.list_processes(store, {"view": "open"})["total"] == 3
+    for view, key in [
+        ("new", "new"),
+        ("attention", "reviewed"),
+        ("history", "old-history"),
+        ("excluded", "old-excluded"),
+    ]:
+        assert [
+            r["key"] for r in api.list_processes(store, {**enabled, "view": view})["items"]
+        ] == [key]
+    assert json.dumps(records) == original
