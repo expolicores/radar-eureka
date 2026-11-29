@@ -358,7 +358,9 @@ function List() {
   const summary = useQuery({
     queryKey: ["nacional", "summary"],
     queryFn: nacionalApi.summary,
-    retry: 1,
+    // Sin reintentos automáticos: si el servicio local está apagado, el aviso aparece de
+    // inmediato y el botón «Reintentar» queda a disposición del usuario.
+    retry: false,
   });
   const query = useQuery({
     queryKey: ["nacional", "list", search.toString()],
