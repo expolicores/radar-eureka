@@ -242,3 +242,38 @@ No se guardan cookies, tokens ni identificadores de perfil.
 
 Por la propia arquitectura, el backend Regional (8000) no participa. Los botones
 «Operación» y «Licitaciones.info (CDP)» de Regional siguen funcionando igual.
+
+## 9. Nuevos de la última corrida y fechas de trazabilidad
+
+Después de una búsqueda, el resumen de la corrida ofrece «Ver los N candidatos
+nuevos». El enlace abre la vista **«Nuevos de la última corrida»**: los candidatos
+comercialmente elegibles que Eureka encontró por primera vez en la corrida de
+descubrimiento más reciente. Aparecen aunque todavía no tengan inventario ni
+análisis documental, y sin importar su vigencia.
+
+«Nuevo» significa nuevo para Eureka, no publicado hoy. Un aviso publicado hace
+días puede ser nuevo si ninguna corrida anterior lo había encontrado.
+
+En la tabla y en el detalle se muestran tres fechas, en hora de Colombia:
+
+- **Descubierto el**: primera corrida que encontró el proceso. Se toma de la
+  hora de inicio que guarda el motor y no cambia si el proceso se vuelve a
+  encontrar.
+- **Ingresó a revisión**: primera vez que el proceso pasó a «Requieren
+  atención». Se guarda en `panel/review_entries.json`, un registro de solo
+  inserción que empezó el 29-11-2026. Los procesos que ya requerían atención o
+  ya tenían revisión humana antes de esa fecha figuran como «No disponible»,
+  porque la fecha exacta no se puede reconstruir.
+- **Última vez observado**: la corrida de descubrimiento más reciente que lo
+  encontró. Los inventarios y las validaciones no cuentan como observación.
+
+Estados visibles:
+
+- **Candidato nuevo — pendiente de análisis documental**: entró en la última
+  corrida y aún no tiene análisis.
+- **Pendiente de análisis documental**: sin análisis, de corridas anteriores.
+- **Prioritario para revisión humana**.
+- **Hallazgo con incertidumbre**.
+- **Favorable — confirmado por revisión humana**: ya lo confirmó una persona; no
+  es un pendiente de revisión.
+- **Experiencia exigida — confirmada por revisión humana**.
