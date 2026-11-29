@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router";
 import { Badge, type BadgeTone } from "../../components/Badge";
@@ -11,6 +11,7 @@ import {
   type ProcessSummary,
   type ReviewInput,
 } from "./nacionalApi";
+import { LabelEditor } from "./NacionalLabel";
 import { NacionalRun } from "./NacionalRun";
 
 /** Grupos visibles: la revisión humana va primero y nunca cambia el estado formal. */
@@ -19,6 +20,7 @@ const groupLabels: Record<string, string> = {
   confirmed: "Experiencia no exigida (confirmado)",
   priority_review: "Prioritario para revisión humana",
   uncertain: "Hallazgo con incertidumbre",
+  human_undetermined: "Incertidumbre confirmada por revisión humana",
   not_analyzed: "Pendiente de análisis documental",
   experience_indications: "Indicios de experiencia exigida",
   experience_required: "Experiencia exigida",
@@ -29,6 +31,7 @@ const groupTones: Record<string, BadgeTone> = {
   confirmed: "good",
   priority_review: "info",
   uncertain: "review",
+  human_undetermined: "review",
   not_analyzed: "neutral",
   experience_indications: "serious",
   experience_required: "critical",
@@ -68,8 +71,8 @@ const commercialLabels: Record<string, string> = {
   pending: "Pendiente",
 };
 const sorts: Record<string, string> = {
-  priority: "Hallazgo y cierre",
   deadline: "Cierre más próximo",
+  priority: "Hallazgo y cierre",
   amount_desc: "Presupuesto mayor",
   amount_asc: "Presupuesto menor",
   published_desc: "Publicación reciente",
@@ -89,17 +92,11 @@ function GroupBadge({
   urgent?: boolean;
   isNew?: boolean;
 }) {
-  // «Nuevo» = nuevo para Eureka en la última corrida, no «publicado hoy».
-  const label =
-    isNew && group === "not_analyzed"
-      ? "Candidato nuevo — pendiente de análisis documental"
-      : (groupLabels[group] ?? group);
+  // «Nuevo» = nuevo para Eureka en la última corrida; no es una etiqueta de experiencia.
   return (
     <>
-      {isNew && group !== "not_analyzed" && <Badge tone="info">Nuevo</Badge>}
-      <Badge tone={isNew && group === "not_analyzed" ? "info" : (groupTones[group] ?? "neutral")}>
-        {label}
-      </Badge>
+      {isNew && <Badge tone="info">Nuevo</Badge>}
+      <Badge tone={groupTones[group] ?? "neutral"}>{groupLabels[group] ?? group}</Badge>
       {urgent && <Badge tone="critical">Urgente</Badge>}
     </>
   );
@@ -166,7 +163,7 @@ function ReviewForm({ process }: { process: ProcessDetail }) {
         save.mutate();
       }}
     >
-      <h2>Registrar revisión humana</h2>
+      <h2>Otra revisión humana (valoración comercial, fecha)</h2>
       <p className="small">
         Se agrega al registro nacional y conserva el historial. No cambia el estado formal del
         clasificador, los hallazgos ni el MPNE.
@@ -253,6 +250,7 @@ function Detail({ identity }: { identity: string }) {
   const p = query.data;
   const a = p.analysis;
   const rectors = p.documents.filter((d) => d.role === "primary" || d.role_hint === "primary");
+  const superseded = new Set(p.human_reviews.flatMap((r) => r.supersedes ?? []));
   return (
     <section>
       <Link to="/eureka/nacional">← UCa Nacional sin experiencia</Link>
@@ -359,6 +357,7 @@ function Detail({ identity }: { identity: string }) {
           {p.origin === "manual_import" ? "importación manual" : "descubrimiento"}
         </p>
       </article>
+      <LabelEditor key={`label-${p.key}`} processKey={p.key} human={p.human} />
       <article className="card">
         <h2>Revisiones humanas ({p.human_reviews.length})</h2>
         {p.human_reviews.length === 0 && <p>Sin revisiones registradas.</p>}
@@ -367,6 +366,8 @@ function Detail({ identity }: { identity: string }) {
             {r.recorded_on} · {r.reviewer} · {r.observation ? experienceLabels[r.observation] : "—"}{" "}
             · {r.commercial_assessment ? commercialLabels[r.commercial_assessment] : "—"}
             {r.note ? ` · ${r.note}` : ""}
+            {r.evidence?.length ? ` · evidencia: ${r.evidence.join("; ")}` : ""}
+            {superseded.has(r.review_id ?? "") ? " · sustituida por una revisión posterior" : ""}
           </p>
         ))}
       </article>
@@ -401,6 +402,7 @@ function List() {
   const view = params.get("view") ?? "attention";
   const page = Math.max(1, Number(params.get("page")) || 1);
   const [text, setText] = useState(params.get("q") ?? "");
+  const [editing, setEditing] = useState<string | null>(null);
   const search = new URLSearchParams(params);
   search.set("view", view);
   search.set("page", String(page));
@@ -484,9 +486,19 @@ function List() {
       {summary.data && <NacionalRun />}
       {view === "new" && summary.data?.latest_discovery && (
         <p className="notice info" role="note">
-          Candidatos comercialmente elegibles que Eureka encontró por primera vez en la última
-          corrida ({when(summary.data.latest_discovery.started_at)}), con o sin análisis documental.
-          «Nuevo» significa nuevo para Eureka, no publicado hoy.
+          Procesos que Eureka encontró por primera vez en la última corrida (
+          {when(summary.data.latest_discovery.started_at)}) y que superaron los filtros comerciales:{" "}
+          {summary.data.latest_discovery.new_candidates.length} de{" "}
+          {summary.data.latest_discovery.new_identities} procesos nuevos en total. Cada uno muestra
+          su etiqueta real de hallazgo. «Nuevo» significa nuevo para Eureka, no publicado hoy.
+        </p>
+      )}
+      {!params.get("sort") && (
+        <p className="small">
+          Orden:{" "}
+          {view === "attention"
+            ? "ingreso a revisión más reciente primero; si la fecha original de ingreso es desconocida, se usa la fecha de descubrimiento."
+            : "descubrimiento más reciente primero."}
         </p>
       )}
       <nav className="filters" aria-label="Vistas">
@@ -546,7 +558,17 @@ function List() {
           Object.fromEntries((options.documents ?? []).map((d) => [d, documentLabels[d] ?? d])),
         )}
         {select("source", "Fuente", { secop2: "SECOP II", secop1: "SECOP I", other: "Otras" })}
-        {select("sort", "Orden", sorts)}
+        <label>
+          Orden
+          <select value={params.get("sort") ?? ""} onChange={(e) => change("sort", e.target.value)}>
+            <option value="">Más recientes primero</option>
+            {Object.entries(sorts).map(([v, t]) => (
+              <option key={v} value={v}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </label>
         <label>
           <input
             type="checkbox"
@@ -590,46 +612,73 @@ function List() {
             </thead>
             <tbody>
               {query.data.items.map((row) => (
-                <tr key={row.key}>
-                  <td>
-                    <GroupBadge
-                      group={row.group}
-                      urgent={row.urgent}
-                      isNew={row.new_in_latest_run}
-                    />
-                    {row.attention && <div className="small">{row.attention.reason}</div>}
-                  </td>
-                  <td>{when(row.deadline_at)}</td>
-                  <td>
-                    <Link to={`/eureka/nacional/${encodeURIComponent(row.key)}`}>{row.key}</Link>
-                    <div className="small">{row.entity_name}</div>
-                    <div className="small">
-                      {[row.municipality, row.department].filter(Boolean).join(", ")}
-                    </div>
-                  </td>
-                  <td>{(row.object ?? "").slice(0, 180)}</td>
-                  <td>
-                    {money(row.amount)}
-                    <div className="small">{row.modality ?? "—"}</div>
-                  </td>
-                  <td>
-                    {row.procedure?.nature === "preparatory"
-                      ? `Preparatorio: ${row.procedure.reason}`
-                      : (row.commercial_category ?? row.commercial_exclusion ?? "—")}
-                    <div className="small">
-                      {row.commercial_priority ?? ""} {row.commercial_confidence ?? ""}
-                    </div>
-                  </td>
-                  <td>{row.formal_status ? formalLabels[row.formal_status] : "Sin análisis"}</td>
-                  <td>{humanText(row)}</td>
-                  <td>{documentLabels[row.documents_status] ?? row.documents_status}</td>
-                  <td>
-                    <TraceDates row={row} />
-                  </td>
-                  <td>
-                    <SecopLink url={row.url} />
-                  </td>
-                </tr>
+                <Fragment key={row.key}>
+                  <tr>
+                    <td>
+                      <GroupBadge
+                        group={row.group}
+                        urgent={row.urgent}
+                        isNew={row.new_in_latest_run}
+                      />
+                      {row.group.startsWith("human_") && (
+                        <div className="small">
+                          Hallazgo automático:{" "}
+                          {row.finding ? (groupLabels[row.finding] ?? row.finding) : "sin análisis"}
+                        </div>
+                      )}
+                      {row.attention && <div className="small">{row.attention.reason}</div>}
+                      <button
+                        type="button"
+                        className="btn sm"
+                        aria-expanded={editing === row.key}
+                        onClick={() => setEditing(editing === row.key ? null : row.key)}
+                      >
+                        Cambiar etiqueta
+                      </button>
+                    </td>
+                    <td>{when(row.deadline_at)}</td>
+                    <td>
+                      <Link to={`/eureka/nacional/${encodeURIComponent(row.key)}`}>{row.key}</Link>
+                      <div className="small">{row.entity_name}</div>
+                      <div className="small">
+                        {[row.municipality, row.department].filter(Boolean).join(", ")}
+                      </div>
+                    </td>
+                    <td>{(row.object ?? "").slice(0, 180)}</td>
+                    <td>
+                      {money(row.amount)}
+                      <div className="small">{row.modality ?? "—"}</div>
+                    </td>
+                    <td>
+                      {row.procedure?.nature === "preparatory"
+                        ? `Preparatorio: ${row.procedure.reason}`
+                        : (row.commercial_category ?? row.commercial_exclusion ?? "—")}
+                      <div className="small">
+                        {row.commercial_priority ?? ""} {row.commercial_confidence ?? ""}
+                      </div>
+                    </td>
+                    <td>{row.formal_status ? formalLabels[row.formal_status] : "Sin análisis"}</td>
+                    <td>{humanText(row)}</td>
+                    <td>{documentLabels[row.documents_status] ?? row.documents_status}</td>
+                    <td>
+                      <TraceDates row={row} />
+                    </td>
+                    <td>
+                      <SecopLink url={row.url} />
+                    </td>
+                  </tr>
+                  {editing === row.key && (
+                    <tr>
+                      <td colSpan={11}>
+                        <LabelEditor
+                          processKey={row.key}
+                          human={row.human}
+                          onDone={() => setEditing(null)}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               ))}
             </tbody>
           </table>

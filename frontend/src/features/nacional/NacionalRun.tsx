@@ -73,18 +73,18 @@ function RunResult({ run }: { run: RunRecord }) {
         <>
           <p>
             {run.notices_discovered ?? 0} procesos únicos · {run.new_identities ?? 0} nuevos ·{" "}
-            {run.duplicates_known ?? 0} ya conocidos · {run.new_eligible?.length ?? 0} candidatos
-            nuevos sin exclusión
+            {run.duplicates_known ?? 0} ya conocidos · {run.new_eligible?.length ?? 0} nuevos que
+            superaron los filtros comerciales
           </p>
           {!!run.new_eligible?.length && (
-            <p className="small">Candidatos nuevos: {run.new_eligible.join(", ")}</p>
+            <p className="small">Nuevos relevantes: {run.new_eligible.join(", ")}</p>
           )}
           {!!run.new_eligible?.length && (
             <>
               <Link className="btn sm primary" to="/eureka/nacional?view=new">
                 {run.new_eligible.length === 1
-                  ? "Ver el candidato nuevo"
-                  : `Ver los ${run.new_eligible.length} candidatos nuevos`}
+                  ? "Ver el nuevo"
+                  : `Ver los ${run.new_eligible.length} nuevos`}
               </Link>{" "}
             </>
           )}
