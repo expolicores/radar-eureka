@@ -355,10 +355,16 @@ function List() {
   const search = new URLSearchParams(params);
   search.set("view", view);
   search.set("page", String(page));
-  const summary = useQuery({ queryKey: ["nacional", "summary"], queryFn: nacionalApi.summary });
+  const summary = useQuery({
+    queryKey: ["nacional", "summary"],
+    queryFn: nacionalApi.summary,
+    retry: 1,
+  });
   const query = useQuery({
     queryKey: ["nacional", "list", search.toString()],
     queryFn: () => nacionalApi.processes(search),
+    enabled: !summary.isError,
+    retry: 1,
   });
   const refresh = useMutation({
     mutationFn: nacionalApi.refresh,
@@ -394,6 +400,23 @@ function List() {
         abrir, filtrar o ver un detalle no consulta Licitaciones.info ni descarga documentos. El
         estado formal del clasificador, el hallazgo y la revisión humana se muestran por separado.
       </p>
+      {summary.isError && (
+        <div className="card" role="alert">
+          <h2>Servicio nacional no disponible</h2>
+          <p>
+            La API nacional local (puerto 8010) no responde. Esta pestaña muestra los datos de
+            Eureka Nacional sólo cuando ese servicio está activo; el resto de Radar sigue
+            funcionando con normalidad.
+          </p>
+          <p className="small">
+            Para iniciarlo: <code>eureka_nacional.ps1 interfaz</code> en el worktree de Eureka
+            Nacional.
+          </p>
+          <button className="btn" onClick={() => void summary.refetch()}>
+            Reintentar
+          </button>
+        </div>
+      )}
       {summary.data && (
         <p className="small">
           Panel generado para {summary.data.generated_for ?? "—"} · {summary.data.records} procesos

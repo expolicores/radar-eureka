@@ -159,3 +159,21 @@ it("registers a human review through the national mechanism", async () => {
   expect(post.headers.get("X-Eureka-Nacional")).toBe("1");
   expect(await post.clone().json()).toMatchObject({ experience: "requirement" });
 });
+
+it("shows a notice when the national service is down without breaking navigation", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.resolve(new Response("proxy error", { status: 502 }))),
+  );
+  renderWithProviders(<App />, { route: "/eureka/nacional" });
+
+  expect(
+    await screen.findByRole(
+      "heading",
+      { name: "Servicio nacional no disponible" },
+      { timeout: 5000 },
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Merecen Revisión" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Operación" })).toBeInTheDocument();
+});
