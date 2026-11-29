@@ -373,6 +373,8 @@ def discover(client, args, now, discovery, profile, locations):
             signature = frozenset(str(row["idContrato"]) for row in rows)
             page_entry = {"page": page, "provider_count": int(body["count"]), "received": len(rows)}
             discovery["pages"].append(page_entry)
+            # Live progress for the local interface: page number and row count only.
+            print(json.dumps({"progress": {"page": page, "received": len(rows)}}), flush=True)
             page_dates = []
             if signature in signatures:
                 discovery["duplicates"] += len(rows)

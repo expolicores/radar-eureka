@@ -11,6 +11,7 @@ import {
   type ProcessSummary,
   type ReviewInput,
 } from "./nacionalApi";
+import { NacionalRun } from "./NacionalRun";
 
 /** Grupos visibles: la revisión humana va primero y nunca cambia el estado formal. */
 const groupLabels: Record<string, string> = {
@@ -432,6 +433,7 @@ function List() {
           </button>
         </p>
       )}
+      {summary.data && <NacionalRun />}
       <nav className="filters" aria-label="Vistas">
         {Object.entries(views).map(([key, title]) => (
           <button

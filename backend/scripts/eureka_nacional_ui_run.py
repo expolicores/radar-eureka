@@ -1,0 +1,289 @@
+"""National discovery launched from the local interface (one confirmed run at a time).
+
+The browser never sends commands, paths or budgets: the server builds a fixed argument list
+for the validated national runner (``eureka_nacional_en01.py --exploratory --discovery-only``,
+3-day window, 18 pages, 30 credits, 360 s). Flow:
+
+1. ``readiness()`` runs the zero-credit readiness script; only when everything is ready it
+   issues a single-use confirmation id bound to the fixed configuration (10 minutes).
+2. ``start(confirmation_id)`` consumes the id, takes an exclusive lock and starts the runner.
+   A second click, a page reload or a parallel tab cannot start another run.
+3. A monitor thread reads the runner's progress lines, waits for it to finish (hard stop at
+   480 s), stores a run record, and on success rebuilds the panel offline and reports new
+   candidates, duplicates and the coverage actually reached.
+
+Never retries automatically. Records keep start, end, status, credits, pages, coverage and
+error codes only: no cookies, tokens, profile identifiers or provider content.
+"""
+
+import hashlib
+import json
+import os
+import secrets
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+import eureka_nacional_panel as panel_module
+from licitaciones_freshness import BOGOTA
+
+RUNS_DIR = "ui_runs"
+LOCK_FILE = "ui_run.lock"
+CONFIRMATION_SECONDS = 600
+HARD_STOP_SECONDS = 480
+CONFIGURATION = {
+    "scope": "nacional",
+    "sources": ["SECOP I", "SECOP II"],
+    "recent_days": 3,
+    "discovery_pages": 18,
+    "request_credits": 30,
+    "duration_seconds": 360,
+    "mode": "discovery_only",
+    "processes": 15,
+}
+SCRIPTS = Path(__file__).resolve().parent
+
+
+def runner_argv():
+    """Fixed command: the browser cannot influence it."""
+    return [
+        sys.executable,
+        str(SCRIPTS / "eureka_nacional_en01.py"),
+        "--exploratory",
+        "--discovery-only",
+        "--include-secop1",
+        "--processes",
+        str(CONFIGURATION["processes"]),
+        "--discovery-pages",
+        str(CONFIGURATION["discovery_pages"]),
+        "--recent-days",
+        str(CONFIGURATION["recent_days"]),
+    ]
+
+
+def readiness_argv():
+    return [sys.executable, str(SCRIPTS / "eureka_nacional_ui_readiness.py")]
+
+
+def configuration_digest():
+    return hashlib.sha256(json.dumps(CONFIGURATION, sort_keys=True).encode()).hexdigest()
+
+
+def now_iso():
+    return datetime.now(BOGOTA).isoformat(timespec="seconds")
+
+
+class RunController:
+    def __init__(self, root, *, spawn=subprocess.Popen, check=None, refresh=None, clock=time):
+        self.root = Path(root)
+        self.dir = self.root / panel_module.PANEL_DIR / RUNS_DIR
+        self.spawn = spawn
+        self.check = check or self._check_readiness
+        self.refresh = refresh or self._refresh_panel
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.confirmations = {}
+        self.active = None
+
+    # ------------------------------------------------------------ readiness and confirmation
+
+    def _check_readiness(self):
+        result = subprocess.run(  # noqa: S603 - fixed local script
+            readiness_argv(), capture_output=True, text=True, timeout=180, check=False
+        )
+        for line in reversed(result.stdout.splitlines()):
+            if line.startswith("{"):
+                return json.loads(line)
+        return {
+            "ready": False,
+            "checks": [
+                {
+                    "name": "edge",
+                    "ok": False,
+                    "detail": "Sin respuesta de la comprobación",
+                    "instruction": "Revise el Edge dedicado.",
+                }
+            ],
+        }
+
+    def readiness(self):
+        busy = self.status().get("active")
+        if busy:
+            return {"ready": False, "busy": True, "checks": [], "configuration": CONFIGURATION}
+        result = self.check()
+        payload = {
+            "ready": bool(result.get("ready")),
+            "checks": result.get("checks", []),
+            "configuration": CONFIGURATION,
+            "busy": False,
+        }
+        if payload["ready"]:
+            token = secrets.token_urlsafe(18)
+            with self.lock:
+                self.confirmations = {token: self.clock.time()}  # one pending at a time
+            payload["confirmation_id"] = token
+            payload["confirmation_expires_seconds"] = CONFIRMATION_SECONDS
+        return payload
+
+    # ------------------------------------------------------------ start
+
+    def start(self, confirmation_id):
+        with self.lock:
+            issued = self.confirmations.pop(str(confirmation_id or ""), None)
+            if issued is None or self.clock.time() - issued > CONFIRMATION_SECONDS:
+                return {"started": False, "reason": "confirmacion_invalida_o_vencida"}
+            lock = self._lock_path()
+            # A lock left by a stopped service expires after the hard stop plus margin.
+            stale = lock.exists() and time.time() - lock.stat().st_mtime > HARD_STOP_SECONDS + 120
+            if self.active is None and stale:
+                lock.unlink(missing_ok=True)
+            if self.active is not None or lock.exists():
+                return {"started": False, "reason": "corrida_activa"}
+            self.dir.mkdir(parents=True, exist_ok=True)
+            try:
+                with self._lock_path().open("x", encoding="utf-8") as handle:
+                    handle.write(now_iso())
+            except FileExistsError:
+                return {"started": False, "reason": "corrida_activa"}
+            run_id = datetime.now(BOGOTA).strftime("%Y%m%dT%H%M%S")
+            record = {
+                "run_id": run_id,
+                "status": "preparando",
+                "started_at": now_iso(),
+                "configuration": CONFIGURATION,
+                "configuration_sha256": configuration_digest(),
+                "pages": [],
+                "notices_received": 0,
+                "known_before": sorted(self._known_keys()),
+            }
+            self.active = record
+            self._save(record)
+        threading.Thread(target=self._monitor, args=(record,), daemon=True).start()
+        return {"started": True, "run_id": run_id}
+
+    # ------------------------------------------------------------ monitor
+
+    def _monitor(self, record):
+        try:
+            process = self.spawn(
+                runner_argv(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                cwd=str(SCRIPTS.parent),
+                env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            )
+            record["status"] = "ejecutando"
+            deadline = self.clock.time() + HARD_STOP_SECONDS
+            watchdog = threading.Timer(HARD_STOP_SECONDS, self._stop, args=(process, record))
+            watchdog.daemon = True
+            watchdog.start()
+            for line in process.stdout:
+                self._read_line(record, line)
+            exit_code = process.wait()
+            watchdog.cancel()
+            if self.clock.time() > deadline:
+                record["stopped_by"] = "tiempo_maximo"
+            record["exit_code"] = exit_code
+            self._finish(record)
+        except Exception as error:
+            record.update(status="detenida", error=type(error).__name__)
+        finally:
+            record["finished_at"] = now_iso()
+            record.pop("known_before", None)
+            self._save(record)
+            with self.lock:
+                self.active = None
+                self._lock_path().unlink(missing_ok=True)
+
+    def _stop(self, process, record):
+        record["stopped_by"] = "tiempo_maximo"
+        process.kill()
+
+    def _read_line(self, record, line):
+        try:
+            data = json.loads(line)
+        except ValueError:
+            return
+        if "output" in data:
+            record["output_run"] = Path(data["output"]).name
+        elif "progress" in data:
+            progress = data["progress"]
+            record["pages"].append(
+                {"page": progress.get("page"), "received": progress.get("received")}
+            )
+            record["notices_received"] += int(progress.get("received") or 0)
+        self._save(record)
+
+    def _finish(self, record):
+        run = self.root / record["output_run"] if record.get("output_run") else None
+        metrics = panel_module.read_json(run / "metrics.json", {}) if run else {}
+        discovery = panel_module.read_json(run / "processes.json", {}) if run else {}
+        errors = panel_module.read_json(run / "errors.json", []) if run else []
+        record["credits_used"] = (metrics or {}).get("request_credits_used")
+        record["runner_status"] = (metrics or {}).get("status")
+        record["error_codes"] = sorted({str(e.get("code")) for e in errors or [] if e.get("code")})
+        record["coverage"] = (discovery or {}).get("coverage")
+        record["stop_reason"] = (discovery or {}).get("stop_reason")
+        # Never claim the window: only the runner's own depth verdict counts.
+        record["window_covered"] = bool(
+            (record["coverage"] or {}).get("pagination_depth_reached_window_start")
+        )
+        processes = (discovery or {}).get("processes", [])
+        if processes:
+            known = set(record.get("known_before", []))
+            keys = list(dict.fromkeys(panel_module.identity_key(p) for p in processes))
+            new = [k for k in keys if k not in known]
+            record.update(
+                notices_discovered=len(keys),
+                new_identities=len(new),
+                duplicates_known=len(keys) - len(new),
+                new_eligible=sorted(
+                    {
+                        panel_module.identity_key(p)
+                        for p in processes
+                        if not p.get("excluded_reason")
+                        and panel_module.identity_key(p) not in known
+                    }
+                ),
+            )
+            # Offline rebuild from stored runs (also keeps a partial run's evidence visible).
+            self.refresh()
+            record["panel_refreshed"] = True
+        ok = record.get("exit_code") == 0 and record["runner_status"] == "discovery_completed"
+        record["status"] = "finalizada" if ok else "detenida"
+
+    # ------------------------------------------------------------ helpers
+
+    def _known_keys(self):
+        panel = panel_module.read_json(self.root / panel_module.PANEL_DIR / "panel.json", {}) or {}
+        return {r["key"] for r in panel.get("records", [])}
+
+    def _refresh_panel(self):
+        panel = panel_module.consolidate(self.root, now=datetime.now(BOGOTA))
+        panel_module.write_panel(self.root, panel)
+
+    def _lock_path(self):
+        return self.root / panel_module.PANEL_DIR / LOCK_FILE
+
+    def _save(self, record):
+        self.dir.mkdir(parents=True, exist_ok=True)
+        public = {k: v for k, v in record.items() if k != "known_before"}
+        path = self.dir / f"{record['run_id']}.json"
+        temp = self.dir / f".{record['run_id']}.tmp"
+        temp.write_text(json.dumps(public, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(temp, path)
+
+    def status(self):
+        with self.lock:
+            if self.active is not None:
+                return {
+                    "active": True,
+                    "run": {k: v for k, v in self.active.items() if k != "known_before"},
+                }
+        files = sorted(self.dir.glob("[0-9]*.json")) if self.dir.exists() else []
+        last = panel_module.read_json(files[-1], None) if files else None
+        return {"active": False, "run": last, "stale_lock": self._lock_path().exists()}

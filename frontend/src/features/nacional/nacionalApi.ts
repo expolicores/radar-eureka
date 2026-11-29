@@ -136,6 +136,62 @@ export type ReviewInput = {
   supersede?: boolean;
 };
 
+export type RunCheck = {
+  name: string;
+  ok: boolean;
+  detail?: unknown;
+  instruction?: string | null;
+};
+
+export type RunConfiguration = {
+  scope: string;
+  sources: string[];
+  recent_days: number;
+  discovery_pages: number;
+  request_credits: number;
+  duration_seconds: number;
+  mode: string;
+};
+
+export type RunReadiness = {
+  ready: boolean;
+  busy: boolean;
+  checks: RunCheck[];
+  configuration: RunConfiguration;
+  confirmation_id?: string;
+  confirmation_expires_seconds?: number;
+};
+
+export type RunRecord = {
+  run_id: string;
+  status: "preparando" | "ejecutando" | "finalizada" | "detenida";
+  started_at: string;
+  finished_at?: string;
+  pages: { page: number; received: number }[];
+  notices_received: number;
+  credits_used?: number | null;
+  runner_status?: string | null;
+  exit_code?: number;
+  error?: string;
+  error_codes?: string[];
+  stop_reason?: string | null;
+  stopped_by?: string;
+  coverage?: {
+    window_start?: string;
+    window_end?: string;
+    oldest_published_seen?: string | null;
+    newest_published_seen?: string | null;
+  } | null;
+  window_covered?: boolean;
+  notices_discovered?: number;
+  new_identities?: number;
+  duplicates_known?: number;
+  new_eligible?: string[];
+  panel_refreshed?: boolean;
+};
+
+export type RunStatus = { active: boolean; run: RunRecord | null; stale_lock?: boolean };
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(new Request(new URL(`/api/nacional${path}`, location.origin), init));
   if (!response.ok) {
@@ -165,4 +221,14 @@ export const nacionalApi = {
     }),
   refresh: () =>
     call<{ started: boolean }>("/refresh", { method: "POST", headers: writeHeaders, body: "{}" }),
+  // Corrida nacional: el navegador solo envía la confirmación; comando y límites son del servidor.
+  runStatus: () => call<RunStatus>("/run/status"),
+  runReadiness: () =>
+    call<RunReadiness>("/run/readiness", { method: "POST", headers: writeHeaders, body: "{}" }),
+  runStart: (confirmationId: string) =>
+    call<{ started: boolean; run_id?: string }>("/run/start", {
+      method: "POST",
+      headers: writeHeaders,
+      body: JSON.stringify({ confirmation_id: confirmationId }),
+    }),
 };

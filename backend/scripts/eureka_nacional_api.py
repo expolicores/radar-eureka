@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import eureka_nacional_panel as panel_module
 import eureka_nacional_reviews as reviews_module
 from eureka_nacional_findings import HUMAN_REVIEWS_FILE
+from eureka_nacional_ui_run import RunController
 from licitaciones_freshness import BOGOTA
 
 PREFIX = "/api/nacional"
@@ -290,6 +291,13 @@ def register_review(store, key, body, *, forbidden=(), now=None):
     return {"review": entry, "process": store.record(key)}
 
 
+def rebuild_panel(store):
+    """Synchronous offline rebuild used after a run from the interface."""
+    panel = panel_module.consolidate(store.root, now=datetime.now(BOGOTA))
+    panel_module.write_panel(store.root, panel)
+    store.load()
+
+
 def refresh_panel(store):
     """Offline rebuild from the stored runs (no network)."""
     if store.refreshing:
@@ -308,7 +316,10 @@ def refresh_panel(store):
     return True
 
 
-def make_handler(store, forbidden=()):
+LOCAL_HOSTS = {"127.0.0.1", "localhost"}
+
+
+def make_handler(store, forbidden=(), runs=None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "EurekaNacional/1"
 
@@ -346,7 +357,28 @@ def make_handler(store, forbidden=()):
                 if record is None:
                     return self.reply(HTTPStatus.NOT_FOUND, {"detail": "Proceso no encontrado"})
                 return self.reply(HTTPStatus.OK, record)
+            if path == "/run/status" and runs is not None:
+                return self.reply(HTTPStatus.OK, runs.status())
             return self.reply(HTTPStatus.NOT_FOUND, {"detail": "Ruta no encontrada"})
+
+        def local_request(self):
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+            return self.client_address[0] in {"127.0.0.1", "::1"} and host in LOCAL_HOSTS
+
+        def run_action(self, path):
+            if runs is None or not self.local_request():
+                return self.reply(HTTPStatus.FORBIDDEN, {"detail": "Acción solo local"})
+            if path == "/run/readiness":
+                return self.reply(HTTPStatus.OK, runs.readiness())
+            try:
+                length = min(int(self.headers.get("Content-Length") or 0), 2_000)
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                return self.reply(HTTPStatus.BAD_REQUEST, {"detail": "Cuerpo inválido"})
+            # Only the confirmation id is read; any other field from the browser is ignored.
+            result = runs.start(body.get("confirmation_id") if isinstance(body, dict) else None)
+            status = HTTPStatus.ACCEPTED if result["started"] else HTTPStatus.CONFLICT
+            return self.reply(status, result)
 
         def do_POST(self):
             path, _, _ = self.route()
@@ -354,6 +386,8 @@ def make_handler(store, forbidden=()):
             # a CORS preflight, which this server never grants.
             if path is None or self.headers.get(CSRF_HEADER) != "1":
                 return self.reply(HTTPStatus.FORBIDDEN, {"detail": "Solicitud no permitida"})
+            if path in {"/run/readiness", "/run/start"}:
+                return self.run_action(path)
             if path == "/refresh":
                 started = refresh_panel(store)
                 return self.reply(HTTPStatus.ACCEPTED, {"started": started})
@@ -387,7 +421,8 @@ def main(argv=None):
         pass
     store = Store(runner.OUTPUT_ROOT)
     store.load()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store, forbidden))
+    runs = RunController(runner.OUTPUT_ROOT, refresh=lambda: rebuild_panel(store))
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store, forbidden, runs))
     print(f"API nacional (solo lectura local) en http://127.0.0.1:{args.port}{PREFIX}", flush=True)
     try:
         server.serve_forever()
