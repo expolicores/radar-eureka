@@ -8267,3 +8267,21 @@ Suite: 1113 pruebas aprobadas y 11 omitidas.
   «Lectura parcial del rector: 12 de 43 páginas».
 - No se hizo OCR adicional: el silencio en lo leído no se interpreta
   como ausencia de exigencia.
+
+#### Cierre de la tanda de adquisición y análisis (28-11)
+
+- Decisión del titular:
+  - Carurú queda como hallazgo con incertidumbre, visible y pendiente
+    de su revisión;
+  - el anexo de Los Patios (897986701,
+    `f74a08f884a7450cc548c48dc9809ec2ab16087d8e61885edc2ef151f1205425`)
+    **no se autoriza**;
+  - no se dedican más recursos a estos expedientes hasta que el titular
+    registre una decisión humana.
+- Verificación offline: el generador no propone ninguna adquisición
+  nueva para Carurú, Los Patios (conmemoración) ni Molagavita, ni el
+  anexo descartado. Los tres siguen en «Requieren atención» con su
+  señal, sus faltantes y su cierre.
+- Siguiente objetivo: validar la operación recurrente nacional y la
+  actualización de oportunidades. No se profundizará en expedientes
+  individuales.

@@ -1779,3 +1779,7 @@ No hace falta el estudio previo.
 - Carurú: invitación adquirida en el segundo intento (1 POST, 2,08 MB,
   cierre seguro). Escaneada de 43 páginas, 12 leídas, sin cláusulas en
   lo leído. Queda incierto y en «Requieren atención».
+- Tanda cerrada. Carurú, Los Patios (conmemoración) y Molagavita quedan
+  inciertos y visibles en «Requieren atención», sin recursos adicionales
+  hasta una revisión humana. El anexo de Los Patios no se autorizó.
+  Siguiente objetivo: operación recurrente nacional.
