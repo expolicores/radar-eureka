@@ -183,3 +183,26 @@ def test_coverage_without_depth_is_not_declared_complete():
     coverage = en01.coverage_summary(discovery, CUTOFF, 2)
 
     assert coverage["pagination_depth_reached_window_start"] is False
+
+
+def test_national_default_window_is_three_days_and_configurable(monkeypatch, tmp_path):
+    from contextlib import nullcontext
+
+    monkeypatch.setenv("LICITACIONES_PROFILE_ID", PROFILE)
+    monkeypatch.setitem(
+        sys.modules, "playwright.sync_api", SimpleNamespace(sync_playwright=nullcontext)
+    )
+    monkeypatch.setattr(en01, "OUTPUT_ROOT", tmp_path / "runs")
+    for name in ("settings_for_run", "connect_browser", "find_page"):
+        monkeypatch.setattr(en01, name, Mock())
+    run = Mock(return_value=0)
+    monkeypatch.setattr(en01, "run", run)
+
+    assert en01.main(["--exploratory", "--discovery-only"]) == 0
+    assert run.call_args.args[1].recent_days == en01.NATIONAL_RECENT_DAYS == 3
+    assert en01.main(["--exploratory", "--discovery-only", "--recent-days", "2"]) == 0
+    assert run.call_args.args[1].recent_days == 2
+    # The regional freshness default is untouched.
+    import licitaciones_freshness
+
+    assert licitaciones_freshness.DEFAULT_RECENT_DAYS == 7

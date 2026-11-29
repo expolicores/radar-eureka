@@ -63,6 +63,8 @@ from public_procurement.licitaciones_cdp.configuration import (
 )
 
 DISCOVERY_PAGE_SIZE = 30
+# National default: a rolling 72-hour window from the run start (Eureka Regional keeps 7).
+NATIONAL_RECENT_DAYS = 3
 GEOGRAPHY_SOURCE = "Licitaciones.info"
 NATIONAL_LOCATION_COUNT = 1130
 DEFAULT_GEOGRAPHY = Path(__file__).with_name(
@@ -1865,7 +1867,13 @@ def main(argv=None):
         default=0,
         help="Páginas adicionales solo si faltan candidatos inéditos tras las ocho iniciales.",
     )
-    parser.add_argument("--recent-days", type=int, choices=range(1, 61), default=30)
+    parser.add_argument(
+        "--recent-days",
+        type=int,
+        choices=range(1, 61),
+        default=NATIONAL_RECENT_DAYS,
+        help="Ventana movil de publicacion, en dias, desde el inicio de la ejecucion (Bogota).",
+    )
     parser.add_argument("--cdp-url", default="http://127.0.0.1:9232")
     parser.add_argument(
         "--governing-pdf-max-mib",
