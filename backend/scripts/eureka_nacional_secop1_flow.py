@@ -834,9 +834,13 @@ def extract_with_ocr_plan(
         else:
             probe = {**first, "fragments": merged["fragments"], "complete": False}
             outcome = classify([probe])
-            if outcome["status"] == "experience_required" or (
-                outcome["review_category"] == "explicit_requirement"
-            ):
+            remaining = candidates - merged["seen"] - merged["ocr_pages"] - skipped
+            if (
+                outcome["status"] == "experience_required"
+                or outcome["review_category"] == "explicit_requirement"
+            ) and not (remaining and len(remaining) <= allowance):
+                # Stop early only when completing the document would exceed its allowance;
+                # otherwise finish it so the classifier can reach a formal conclusion.
                 stop = "explicit_requirement_found"
     total = first["total_pages"] if first else 0
     pending = sorted(set(range(1, total + 1)) - merged["seen"])

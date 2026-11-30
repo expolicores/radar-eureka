@@ -1317,15 +1317,27 @@ def test_planned_page_the_extractor_refuses_does_not_stall_or_repeat():
     assert entry["ocr_stop_reason"] == "pages_exhausted"
 
 
-def test_native_explicit_requirement_needs_no_ocr():
+def test_native_explicit_requirement_completes_a_short_document_for_a_formal_conclusion():
     extractor = MixedExtractor(5, native={1, 2, 3, 4}, scanned={5}, texts={3: REQUIRED})
+    entry = governing_entry()
+
+    flow.extract_with_ocr_plan(extractor, None, None, None, None, entry, flow.OcrBudget())
+
+    # One remaining page fits the allowance: it is read so the rector is complete.
+    assert extractor.calls == [[], [5]]
+    assert entry["ocr_stop_reason"] == "document_complete"
+    assert entry["complete"] is True
+    assert flow.classify_experience([entry])["status"] == "experience_required"
+
+
+def test_explicit_requirement_stops_when_completion_exceeds_the_allowance():
+    extractor = MixedExtractor(40, native={1, 2, 3}, scanned=set(range(4, 41)), texts={2: REQUIRED})
     entry = governing_entry()
 
     flow.extract_with_ocr_plan(extractor, None, None, None, None, entry, flow.OcrBudget())
 
     assert extractor.calls == [[]]
     assert entry["ocr_stop_reason"] == "explicit_requirement_found"
-    assert entry["pending_pages"] == [5]
 
 
 def test_fully_native_document_is_complete_after_one_pass():
