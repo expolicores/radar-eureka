@@ -28,6 +28,7 @@ from datetime import datetime
 from pathlib import Path
 
 import eureka_nacional_panel as panel_module
+from eureka_nacional_budget import OVER_LIMIT, assess_budget, load_budget_policy
 from licitaciones_freshness import BOGOTA
 
 RUNS_DIR = "ui_runs"
@@ -233,6 +234,7 @@ class RunController:
             (record["coverage"] or {}).get("pagination_depth_reached_window_start")
         )
         processes = (discovery or {}).get("processes", [])
+        policy = load_budget_policy()
         if processes:
             known = set(record.get("known_before", []))
             keys = list(dict.fromkeys(panel_module.identity_key(p) for p in processes))
@@ -246,6 +248,7 @@ class RunController:
                         panel_module.identity_key(p)
                         for p in processes
                         if not p.get("excluded_reason")
+                        and assess_budget(policy, p.get("amount"))["status"] != OVER_LIMIT
                         and panel_module.identity_key(p) not in known
                     }
                 ),

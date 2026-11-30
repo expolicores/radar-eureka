@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import eureka_nacional_panel as panel_module
 import eureka_nacional_reviews as reviews_module
 from eureka_nacional_findings import HUMAN_REVIEWS_FILE
+from eureka_nacional_ui_documents import DocumentFlow
 from eureka_nacional_ui_run import RunController
 from licitaciones_freshness import BOGOTA
 
@@ -63,6 +64,9 @@ LIST_FIELDS = (
     "review_entered_at",
     "review_entry_basis",
     "new_in_latest_run",
+    "budget",
+    "exclusion_reasons",
+    "pending_reason",
 )
 
 
@@ -179,6 +183,7 @@ def matches(record, params):
         "priority": (record.get("commercial") or {}).get("priority"),
         "documents": record.get("documents_status"),
         "source": record.get("source") if record.get("source") in {"secop1", "secop2"} else "other",
+        "budget": (record.get("budget") or {}).get("status"),
     }
     for name, value in checks.items():
         if params.get(name) and params[name] != value:
@@ -298,6 +303,7 @@ def summary(store, *, hide_old_pending=False):
         "refreshing": store.refreshing,
         "network_requests": 0,
         "latest_discovery": panel.get("latest_discovery"),
+        "budget_policy": panel.get("budget_policy"),
         "review_entries_since": panel.get("review_entries_since"),
     }
 
@@ -384,7 +390,7 @@ def refresh_panel(store):
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 
 
-def make_handler(store, forbidden=(), runs=None):
+def make_handler(store, forbidden=(), runs=None, documents=None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "EurekaNacional/1"
 
@@ -429,11 +435,30 @@ def make_handler(store, forbidden=(), runs=None):
                 return self.reply(HTTPStatus.OK, record)
             if path == "/run/status" and runs is not None:
                 return self.reply(HTTPStatus.OK, runs.status())
+            if path == "/documents/status" and documents is not None:
+                return self.reply(HTTPStatus.OK, documents.status())
             return self.reply(HTTPStatus.NOT_FOUND, {"detail": "Ruta no encontrada"})
 
         def local_request(self):
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
             return self.client_address[0] in {"127.0.0.1", "::1"} and host in LOCAL_HOSTS
+
+        def documents_action(self, path):
+            if documents is None or not self.local_request():
+                return self.reply(HTTPStatus.FORBIDDEN, {"detail": "Acción solo local"})
+            if path == "/documents/readiness":
+                return self.reply(HTTPStatus.OK, documents.readiness())
+            try:
+                length = min(int(self.headers.get("Content-Length") or 0), 2_000)
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                return self.reply(HTTPStatus.BAD_REQUEST, {"detail": "Cuerpo inválido"})
+            # Only the confirmation id is read; commands and items come from the server plan.
+            result = documents.start(
+                body.get("confirmation_id") if isinstance(body, dict) else None
+            )
+            status = HTTPStatus.ACCEPTED if result["started"] else HTTPStatus.CONFLICT
+            return self.reply(status, result)
 
         def run_action(self, path):
             if runs is None or not self.local_request():
@@ -458,6 +483,8 @@ def make_handler(store, forbidden=(), runs=None):
                 return self.reply(HTTPStatus.FORBIDDEN, {"detail": "Solicitud no permitida"})
             if path in {"/run/readiness", "/run/start"}:
                 return self.run_action(path)
+            if path in {"/documents/readiness", "/documents/start"}:
+                return self.documents_action(path)
             if path == "/refresh":
                 started = refresh_panel(store)
                 return self.reply(HTTPStatus.ACCEPTED, {"started": started})
@@ -492,7 +519,10 @@ def main(argv=None):
     store = Store(runner.OUTPUT_ROOT)
     store.load()
     runs = RunController(runner.OUTPUT_ROOT, refresh=lambda: rebuild_panel(store))
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store, forbidden, runs))
+    flows = DocumentFlow(runner.OUTPUT_ROOT, refresh=lambda: rebuild_panel(store))
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", args.port), make_handler(store, forbidden, runs, flows)
+    )
     print(f"API nacional (solo lectura local) en http://127.0.0.1:{args.port}{PREFIX}", flush=True)
     try:
         server.serve_forever()

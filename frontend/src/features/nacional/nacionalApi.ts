@@ -53,6 +53,16 @@ export type ProcessSummary = {
   review_entered_at?: string | null;
   review_entry_basis?: string | null;
   new_in_latest_run?: boolean;
+  budget?: Budget;
+  exclusion_reasons?: string[];
+  pending_reason?: string | null;
+};
+
+export type Budget = {
+  status: "eligible" | "over_limit" | "unknown";
+  amount_cop: number | null;
+  limit_cop: number;
+  policy?: string;
 };
 
 export type HumanReview = {
@@ -123,6 +133,7 @@ export type Summary = {
     new_candidates: string[];
   } | null;
   review_entries_since?: string | null;
+  budget_policy?: { version: string; limit_cop: number } | null;
 };
 
 export type NextLot = {
@@ -203,6 +214,66 @@ export type RunRecord = {
   panel_refreshed?: boolean;
 };
 
+export type FlowItem = {
+  key: string;
+  entity_name?: string;
+  object?: string;
+  department?: string;
+  amount_cop?: number | null;
+  deadline_at?: string | null;
+  validity?: string;
+  documents_status?: string;
+  stage?: "inventario" | "rector";
+  reason?: string;
+};
+
+export type FlowPlan = {
+  source_run: string | null;
+  items: FlowItem[];
+  excluded: FlowItem[];
+  limits: Record<string, number>;
+  needs_session: boolean;
+  plan_sha256: string;
+};
+
+export type FlowReadiness = {
+  plan: FlowPlan;
+  busy: boolean;
+  ready: boolean;
+  checks: RunCheck[];
+  confirmation_id?: string;
+};
+
+export type FlowStep = {
+  name: string;
+  label: string;
+  status: "ejecutando" | "ok" | "fallido";
+  started_at: string;
+  finished_at?: string;
+  exit_code?: number;
+  error?: string;
+};
+
+export type FlowRecord = {
+  flow_id: string;
+  status: "ejecutando" | "finalizada" | "detenida";
+  started_at: string;
+  finished_at?: string;
+  plan: FlowPlan;
+  steps: FlowStep[];
+  failed_step?: string;
+  error?: string;
+  outcomes?: {
+    key: string;
+    group?: string | null;
+    documents_status?: string | null;
+    pending_reason?: string | null;
+  }[];
+  panel_refreshed?: boolean;
+};
+
+export type FlowStatus = { active: boolean; flow: FlowRecord | null };
+
 export type RunStatus = { active: boolean; run: RunRecord | null; stale_lock?: boolean };
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -237,6 +308,20 @@ export const nacionalApi = {
     call<{ started: boolean }>("/refresh", { method: "POST", headers: writeHeaders, body: "{}" }),
   // Corrida nacional: el navegador solo envía la confirmación; comando y límites son del servidor.
   runStatus: () => call<RunStatus>("/run/status"),
+  // Flujo documental: el servidor arma el plan; el navegador solo confirma el plan mostrado.
+  documentsStatus: () => call<FlowStatus>("/documents/status"),
+  documentsReadiness: () =>
+    call<FlowReadiness>("/documents/readiness", {
+      method: "POST",
+      headers: writeHeaders,
+      body: "{}",
+    }),
+  documentsStart: (confirmationId: string) =>
+    call<{ started: boolean; flow_id?: string }>("/documents/start", {
+      method: "POST",
+      headers: writeHeaders,
+      body: JSON.stringify({ confirmation_id: confirmationId }),
+    }),
   runReadiness: () =>
     call<RunReadiness>("/run/readiness", { method: "POST", headers: writeHeaders, body: "{}" }),
   runStart: (confirmationId: string) =>

@@ -19,6 +19,7 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from eureka_nacional_budget import OVER_LIMIT, assess_budget, load_budget_policy
 from eureka_nacional_commercial import assess_commercial, load_commercial_profile
 from eureka_nacional_experience import NON_GOVERNING_TITLE, document_title
 from eureka_nacional_findings import load_human_reviews
@@ -146,10 +147,13 @@ def derived_category(result):
     return "uncertain"
 
 
-def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=True):
+def consolidate(
+    root, *, now=None, reviews=None, profile=None, apply_refresh=True, budget_policy=None
+):
     """One record per identity across every stored run. Pure: reads files only."""
     now = now or datetime.now(BOGOTA)
     profile = profile or load_commercial_profile()
+    budget_policy = budget_policy or load_budget_policy()
     reviews = load_human_reviews() if reviews is None else reviews
     runs = run_dirs(root)
     records, ref_to_key, warnings = {}, {}, []
@@ -224,7 +228,10 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
         record["last_seen_at"] = iso_minutes(feed[-1][0]) if feed else None
         record["last_seen_run"] = feed[-1][1] if feed else None
         first_in_latest = latest is not None and first[1] == latest[1]
-        record["new_in_latest_run"] = bool(first_in_latest and latest[2].get(key))
+        record["budget"] = assess_budget(budget_policy, record.get("amount"))
+        record["new_in_latest_run"] = bool(
+            first_in_latest and latest[2].get(key) and record["budget"]["status"] != OVER_LIMIT
+        )
         if first_in_latest:
             new_identities.append(key)
         if record["new_in_latest_run"]:
@@ -249,6 +256,15 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
                     "declared_bytes": record.get("declared_bytes"),
                 }
             )
+    inventory_failures = {}
+    for run in runs:
+        attempts_file = read_json(run / "inventory_attempts.json", {}) or {}
+        for reference, item in (attempts_file.get("items") or {}).items():
+            key = ref_to_key.get(reference)
+            if key and item.get("outcome") in {"failed", "incomplete"}:
+                inventory_failures[key] = item.get("error_code") or item["outcome"]
+            elif key and item.get("outcome") == "inventoried":
+                inventory_failures.pop(key, None)
     for run in runs:
         flagged = {
             e.get("process_reference")
@@ -433,15 +449,21 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
         record["human_reviews"] = own
         record["human"] = latest_human(own)
         record["group"] = visible_group(record)
+        # Why it is not an operational opportunity (kept visible; nothing is deleted).
+        reasons = []
+        if record["procedure"]["nature"] == "preparatory":
+            reasons.append("procedimiento_preparatorio")
+        if record["commercial"]["exclusion"] and "analysis" not in record:
+            reasons.append("filtro_comercial")
+        if record["budget"]["status"] == OVER_LIMIT:
+            reasons.append("cuantia_igual_o_superior_al_limite")
+        record["exclusion_reasons"] = reasons
+        # A human review keeps the process where the operator left it.
         record["view"] = (
             "history"
             if record["validity"] == "closed"
             else "excluded"
-            if not own
-            and (
-                record["procedure"]["nature"] == "preparatory"
-                or (record["commercial"]["exclusion"] and "analysis" not in record)
-            )
+            if not own and reasons
             else "validity_review"
             if record["validity"] == "unknown"
             else "open"
@@ -458,6 +480,7 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
             item for d in record["documents"] for item in focused.get(d["document_id"], [])
         ]
         record["attention"] = attention(record)
+        record["pending_reason"] = pending_reason(record, inventory_failures.get(key))
         record.pop("source_url", None)
     return {
         "generated_for": now.isoformat(timespec="minutes"),
@@ -465,6 +488,7 @@ def consolidate(root, *, now=None, reviews=None, profile=None, apply_refresh=Tru
         "runs": len(runs),
         "commercial_profile": profile.version,
         "warnings": warnings,
+        "budget_policy": {"version": budget_policy.version, "limit_cop": budget_policy.limit_cop},
         "latest_discovery": {
             "run": latest[1],
             "started_at": iso_minutes(latest[0]),
@@ -600,6 +624,42 @@ def attention(record):
         "missing_documents": missing,
         "reason": reason,
     }
+
+
+STORED_OUTCOMES = {"stored", "already_present", "reused_receipt"}
+
+
+def pending_reason(record, inventory_failure=None):
+    """Why a process still lacks a conclusive documentary reading, or None.
+
+    Separates "never attempted" from "attempted and failed" so silence is never shown as an
+    access problem (or the reverse)."""
+    analysis = record.get("analysis")
+    state = record["documents_status"]
+    if analysis:
+        partial = any(c["seen"] < c["total"] for c in analysis.get("primary_coverage") or [])
+        if partial and record["group"] in {"uncertain", "priority_review"}:
+            return "lectura_parcial"
+        return None
+    if state == "sin_inventario":
+        return "inventario_fallido" if inventory_failure else "no_iniciado"
+    if state == "inventario_incompleto":
+        return "inventario_incompleto"
+    if state == "bloqueado_por_tamano":
+        return "bloqueado_por_tamano"
+    if state == "sin_rector_identificado":
+        return "sin_rector_identificado"
+    rectors = [
+        d
+        for d in record.get("documents") or []
+        if d.get("role") == "primary" or d.get("role_hint") == "primary"
+    ]
+    if any(d.get("held") for d in rectors):
+        return "analisis_pendiente"
+    failed = any(
+        a.get("outcome") not in STORED_OUTCOMES for d in rectors for a in d.get("attempts", [])
+    ) or any(e.get("error") for d in rectors for e in d.get("events", []))
+    return "documento_inaccesible" if failed else "rector_no_descargado"
 
 
 def governing(documents):

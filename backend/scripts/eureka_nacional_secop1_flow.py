@@ -631,7 +631,12 @@ def rebuild_queue(run):
 
 # ---------------------------------------------------------------- OCR plan (stage 3)
 
-OCR_TOPIC = re.compile(r"\b(?:experiencia|requisitos? habilitantes?|acreditacion)\b")
+OCR_TOPIC = re.compile(
+    r"\b(?:experiencia|requisitos? habilitantes?|acreditacion"
+    r"|(?:condiciones|requisitos) (?:minimas |minimos )?(?:de|para) (?:la )?participa\w*"
+    r"|capacidad tecnica|documentos habilitantes"
+    r"|verificacion de (?:los )?requisitos)\b"
+)
 PAGE_REFERENCE = re.compile(r"\b(?:paginas?|pags?\.?|folios?)\s+(\d{1,4})\b")
 INDEX_ENTRY = re.compile(r"(?:\.\s*){3,}(\d{1,4})\s*$")
 GOVERNING_OCR_PAGES = 12
@@ -639,6 +644,16 @@ RUN_OCR_PAGES = 60
 RUN_OCR_SECONDS = 360
 PASS_PAGES = 2  # keeps each pass within the existing 14 s OCR document timeout
 INITIAL_WINDOW = (1, 2, 3)
+# Scanned governing documents: after the cover/index, probe across the document to find the
+# participation/habilitation section instead of reading forward from page 4 (sections often
+# sit in the middle or second half of invitations).
+PROBE_FRACTIONS = (0.5, 0.35, 0.65, 0.25, 0.8, 0.15, 0.9)
+# Progressive extension inside the same governing document while the case stays unresolved,
+# only with run OCR budget to spare (the run limits RUN_OCR_PAGES / RUN_OCR_SECONDS stand).
+EXTENSION_PAGES = 12
+MAX_EXTENSIONS = 1
+EXTENSION_RESERVE = 24
+READING_STRATEGY = "estructura-v2"
 
 
 class OcrBudget:
@@ -677,14 +692,34 @@ def ocr_targets(fragments, total_pages):
                 # A heading: its section usually continues on the following pages.
                 prefer(page + 1, 1)
                 prefer(page + 2, 2)
+            elif page:
+                # Section body found by a probe: keep reading forward.
+                prefer(page + 1, 3)
     return [page for page, _ in sorted(ranked.items(), key=lambda item: (item[1], item[0]))]
 
 
-def next_pass(tried, candidates, targets, remaining):
+def structural_probes(candidates, total_pages):
+    """Pages spread across the document (nearest page still lacking text)."""
+    pool = sorted(candidates)
+    probes = []
+    for fraction in PROBE_FRACTIONS:
+        if not pool:
+            break
+        wanted = max(1, round(total_pages * fraction))
+        nearest = min(pool, key=lambda page: (abs(page - wanted), page))
+        if nearest not in probes:
+            probes.append(nearest)
+    return probes
+
+
+def next_pass(tried, candidates, targets, remaining, total_pages=0):
     """Only pages without usable text are planned: located ones first, then the initial
-    window, then the remaining candidates in order. Tried pages are never planned again."""
+    window (cover, index), then structural probes, then the remaining candidates in order.
+    Tried pages are never planned again."""
     pool = [page for page in sorted(candidates) if page not in tried]
-    order = [*targets, *INITIAL_WINDOW, *pool]
+    # Fixed positions over the whole document, so later passes do not cluster around a probe.
+    probes = structural_probes(candidates, total_pages) if total_pages else []
+    order = [*targets, *INITIAL_WINDOW, *probes, *pool]
     plan = []
     for page in order:
         if page in pool and page not in plan:
@@ -744,17 +779,28 @@ def extract_with_ocr_plan(
         "passes": [],
     }
     first, candidates, skipped, allowance, stop = None, set(), set(), per_document, None
+    extensions = 0
     while stop is None:
         if first is None:
             plan = []
         else:
+            if (
+                allowance <= 0
+                and per_document >= GOVERNING_OCR_PAGES
+                and extensions < MAX_EXTENSIONS
+                and budget.pages_left - EXTENSION_PAGES >= EXTENSION_RESERVE
+                and candidates - merged["seen"] - merged["ocr_pages"] - skipped
+            ):
+                # Still unresolved after the first allowance: read further in this document.
+                allowance += EXTENSION_PAGES
+                extensions += 1
             granted = budget.take(min(PASS_PAGES, allowance))
             if not granted:
                 stop = "document_ocr_budget" if allowance <= 0 else "run_ocr_budget"
                 break
             tried = merged["seen"] | merged["ocr_pages"] | skipped
             targets = ocr_targets(merged["fragments"], first["total_pages"])
-            plan = next_pass(tried, candidates, targets, granted)
+            plan = next_pass(tried, candidates, targets, granted, first["total_pages"])
             if not plan:
                 stop = "pages_exhausted"
                 break
@@ -815,6 +861,9 @@ def extract_with_ocr_plan(
             "per_document": per_document,
             "pass_pages": PASS_PAGES,
             "run_limits": budget.limits,
+            "strategy": READING_STRATEGY,
+            "extensions": extensions,
+            "extension_pages": EXTENSION_PAGES,
         },
     )
     entry.pop("ocr_plan", None)

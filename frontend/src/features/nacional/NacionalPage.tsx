@@ -11,7 +11,9 @@ import {
   type ProcessSummary,
   type ReviewInput,
 } from "./nacionalApi";
+import { NacionalDocuments } from "./NacionalDocuments";
 import { LabelEditor } from "./NacionalLabel";
+import { budgetLabels, exclusionLabels, pendingLabels } from "./nacionalLabels";
 import { NacionalRun } from "./NacionalRun";
 
 /** Grupos visibles: la revisión humana va primero y nunca cambia el estado formal. */
@@ -332,6 +334,21 @@ function Detail({ identity }: { identity: string }) {
       </article>
       <article className="card">
         <h2>Comercial y procedimiento</h2>
+        {p.budget && (
+          <p>
+            Cuantía: {p.budget.amount_cop ? money(p.budget.amount_cop) : "por verificar"} ·{" "}
+            {budgetLabels[p.budget.status]} (límite: menor de {money(p.budget.limit_cop)})
+          </p>
+        )}
+        {!!p.exclusion_reasons?.length && (
+          <p>
+            Fuera de las oportunidades operativas por:{" "}
+            {p.exclusion_reasons.map((r) => exclusionLabels[r] ?? r).join(", ")}
+          </p>
+        )}
+        {p.pending_reason && (
+          <p>Estado documental: {pendingLabels[p.pending_reason] ?? p.pending_reason}</p>
+        )}
         <p>
           Categoría: {p.commercial.category ?? p.commercial.exclusion ?? "—"} · Prioridad{" "}
           {p.commercial.priority ?? "—"} · {p.commercial.confidence ?? ""}
@@ -487,6 +504,7 @@ function List() {
         </p>
       )}
       {summary.data && <NacionalRun />}
+      {summary.data && <NacionalDocuments />}
       {view === "new" && summary.data?.latest_discovery && (
         <p className="notice info" role="note">
           Procesos que Eureka encontró por primera vez en la última corrida (
@@ -548,6 +566,11 @@ function List() {
           Object.fromEntries((options.category ?? []).map((c) => [c, c])),
         )}
         {select("priority", "Prioridad", { A: "A", B: "B" })}
+        {select("budget", "Cuantía", {
+          eligible: `Menor de ${money(summary.data?.budget_policy?.limit_cop ?? 30000000)}`,
+          unknown: "Por verificar",
+          over_limit: "Igual o superior al límite",
+        })}
         {select("review", "Revisión humana", {
           none: "Sin revisar",
           any: "Revisados",
@@ -658,6 +681,13 @@ function List() {
                     <td>{(row.object ?? "").slice(0, 180)}</td>
                     <td>
                       {money(row.amount)}
+                      {row.budget && row.budget.status !== "eligible" && (
+                        <div>
+                          <Badge tone={row.budget.status === "over_limit" ? "serious" : "review"}>
+                            {budgetLabels[row.budget.status]}
+                          </Badge>
+                        </div>
+                      )}
                       <div className="small">{row.modality ?? "—"}</div>
                     </td>
                     <td>
@@ -670,7 +700,14 @@ function List() {
                     </td>
                     <td>{row.formal_status ? formalLabels[row.formal_status] : "Sin análisis"}</td>
                     <td>{humanText(row)}</td>
-                    <td>{documentLabels[row.documents_status] ?? row.documents_status}</td>
+                    <td>
+                      {documentLabels[row.documents_status] ?? row.documents_status}
+                      {row.pending_reason && (
+                        <div className="small">
+                          {pendingLabels[row.pending_reason] ?? row.pending_reason}
+                        </div>
+                      )}
+                    </td>
                     <td>
                       <TraceDates row={row} />
                     </td>

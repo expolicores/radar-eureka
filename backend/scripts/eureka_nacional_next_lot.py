@@ -55,6 +55,8 @@ def screen(record, now):
     deadline = panel_module.parse_deadline(record.get("deadline_at"))
     if record["view"] not in CANDIDATE_VIEWS:
         return f"vista_{record['view']}"
+    if (record.get("budget") or {}).get("status") == "over_limit":
+        return "cuantia_igual_o_superior_al_limite"
     if record["procedure"]["nature"] == "preparatory":
         return "procedimiento_preparatorio"
     if record["procedure"]["nature"] == "undetermined":

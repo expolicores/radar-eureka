@@ -507,15 +507,17 @@ def test_index_located_pages_are_read_first_and_partial_coverage_stays_unresolve
     assert extractor.calls[0] == []  # native pass: no OCR budget
     assert extractor.calls[1] == [1, 2]  # scanned: the index is only known after OCR
     assert extractor.calls[2] == [20, 21]
-    assert len(entry["ocr_pages"]) == 12
+    # Still unresolved after 12 pages: one progressive extension inside the same document.
+    assert len(entry["ocr_pages"]) == 24
+    assert entry["ocr_policy"]["extensions"] == 1
     assert entry["complete"] is False
-    assert len(entry["pending_pages"]) == 24
+    assert len(entry["pending_pages"]) == 12
     assert entry["ocr_stop_reason"] == "document_ocr_budget"
     outcome = flow.classify_experience([entry])
     assert outcome["status"] == "not_resolved"
 
 
-def test_without_located_pages_reading_is_sequential_and_bounded():
+def test_without_located_pages_reading_probes_across_the_document_and_is_bounded():
     extractor = FakeExtractor({})
     entry = governing_entry()
 
@@ -523,8 +525,54 @@ def test_without_located_pages_reading_is_sequential_and_bounded():
         extractor, None, None, None, None, entry, flow.OcrBudget(), per_document=6
     )
 
-    assert extractor.calls == [[], [1, 2], [3, 4], [5, 6]]
+    # Cover and index first, then probes at 50 %, 35 % and 65 % of the 36 pages.
+    assert extractor.calls == [[], [1, 2], [3, 18], [13, 23]]
+    assert entry["ocr_policy"]["extensions"] == 0  # support allowance is never extended
     assert entry["ocr_stop_reason"] == "document_ocr_budget"
+
+
+def test_a_probe_that_finds_the_section_reads_its_following_pages():
+    extractor = FakeExtractor({18: "CAPITULO III CONDICIONES DE PARTICIPACION"})
+    entry = governing_entry()
+
+    flow.extract_with_ocr_plan(extractor, None, None, None, None, entry, flow.OcrBudget())
+
+    assert extractor.calls[2] == [3, 18]
+    assert extractor.calls[3] == [19, 20]
+
+
+SECTION_BODY = (
+    "En este capitulo se describen las condiciones de experiencia y capacidad que se "
+    "verificaran a los proponentes durante la evaluacion de las ofertas del proceso."
+)
+
+
+def test_section_far_from_the_start_is_found_and_resolved():
+    # Habilitation chapter on pages 30-34 of 40, requirement on page 34: the previous
+    # sequential plan (pages 1-12) never reached it.
+    pages = {p: SECTION_BODY for p in range(30, 34)} | {34: REQUIRED}
+    extractor = FakeExtractor(pages, total=40)
+    entry = governing_entry()
+
+    flow.extract_with_ocr_plan(extractor, None, None, None, None, entry, flow.OcrBudget())
+
+    assert extractor.calls[4] == [10, 32]  # a probe lands inside the chapter
+    assert extractor.calls[5][0] == 33  # then reading continues forward
+    assert extractor.calls[6][0] == 34
+    assert entry["ocr_stop_reason"] == "explicit_requirement_found"
+    assert len(entry["ocr_pages"]) <= 12
+
+
+def test_extension_respects_the_run_reserve():
+    budget = flow.OcrBudget(pages=30, seconds=60)
+    extractor = FakeExtractor({})
+    entry = governing_entry()
+
+    flow.extract_with_ocr_plan(extractor, None, None, None, None, entry, budget)
+
+    # 30 - 12 = 18 pages left: an extension would leave less than the reserve for others.
+    assert len(entry["ocr_pages"]) == 12
+    assert entry["ocr_policy"]["extensions"] == 0
 
 
 def test_explicit_requirement_stops_the_search():
@@ -647,7 +695,7 @@ def test_resume_extracts_from_receipt_and_keeps_partial_unresolved(tmp_path):
 
     assert summary["network_requests"] == 0
     assert summary["secop1_receipts_used"] == 1
-    assert summary["secop1_ocr_pages"] == 12
+    assert summary["secop1_ocr_pages"] == 24  # 12 + one progressive extension
     assert results[0]["status"] == "not_resolved"
     assert results[0]["document_stop_reason"] == "ocr_document_ocr_budget"
 

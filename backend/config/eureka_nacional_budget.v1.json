@@ -1,0 +1,6 @@
+{
+  "version": "eureka-nacional-budget-v1",
+  "purpose": "Capacidad comercial actual: solo procesos con presupuesto oficial estrictamente inferior al límite. Cambiar el límite aquí; no requiere tocar código.",
+  "currency": "COP",
+  "max_budget_exclusive_cop": 30000000
+}

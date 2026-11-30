@@ -1,0 +1,239 @@
+import { useEffect, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ApiError } from "../../api/client";
+import { Badge, type BadgeTone } from "../../components/Badge";
+import { formatBogotaNumericDateTime } from "../../lib/format";
+import { money } from "../eureka/types";
+import { nacionalApi, type FlowItem, type FlowRecord } from "./nacionalApi";
+import { pendingLabels } from "./nacionalLabels";
+
+const reasonLabels: Record<string, string> = {
+  ...pendingLabels,
+  cuantia_igual_o_superior_al_limite: "Cuantía igual o superior al límite",
+  revision_humana_registrada: "Ya tiene revisión humana",
+  evidencia_documental_ya_disponible: "Ya tiene evidencia documental",
+  cerrado: "Cerrado",
+  cierre_inminente: "Cierra en menos de 6 h",
+  secop1_requiere_adquisicion_asistida:
+    "SECOP I: requiere adquisición asistida (inicio de sesión manual)",
+  fuente_no_secop: "Fuente distinta de SECOP",
+  lectura_parcial_sin_mas_documentos: "Lectura parcial sin documentos adicionales",
+  analisis_pendiente_sin_plan: "Rector descargado, análisis pendiente",
+};
+
+const stageLabels: Record<string, string> = {
+  inventario: "Inventario → rector → análisis",
+  rector: "Descarga del rector → análisis",
+};
+
+const flowStatus: Record<FlowRecord["status"], [string, BadgeTone]> = {
+  ejecutando: ["Ejecutando", "info"],
+  finalizada: ["Finalizado", "good"],
+  detenida: ["Detenido", "critical"],
+};
+
+const when = (value?: string | null) => (value ? formatBogotaNumericDateTime(value) : "—");
+
+function ItemRow({ item }: { item: FlowItem }) {
+  return (
+    <li>
+      <strong>{item.key}</strong> · {item.entity_name} · {item.department ?? "—"} ·{" "}
+      {item.amount_cop ? money(item.amount_cop) : "Cuantía por verificar"} · cierre{" "}
+      {when(item.deadline_at)}
+      <div className="small">
+        {item.object}
+        {item.stage ? ` · ${stageLabels[item.stage]}` : ""}
+        {item.reason ? ` · ${reasonLabels[item.reason] ?? item.reason}` : ""}
+      </div>
+    </li>
+  );
+}
+
+function FlowResult({ flow }: { flow: FlowRecord }) {
+  const [label, tone] = flowStatus[flow.status];
+  return (
+    <div className="card" aria-label="Análisis documental">
+      <p>
+        <Badge tone={tone}>{label}</Badge> Análisis documental iniciado {when(flow.started_at)}
+        {flow.finished_at ? ` · terminó ${when(flow.finished_at)}` : ""}
+      </p>
+      <ol className="small">
+        {flow.steps.map((step, i) => (
+          <li key={`${step.name}-${i}`}>
+            {step.status === "ok" ? "✔" : step.status === "fallido" ? "✖" : "…"} {step.label}
+            {step.error ? ` (${step.error})` : ""}
+            {step.exit_code && step.exit_code !== 0 ? ` (código ${step.exit_code})` : ""}
+          </li>
+        ))}
+      </ol>
+      {flow.status === "detenida" && (
+        <p role="alert" className="notice">
+          El flujo se detuvo en «
+          {flow.steps.find((s) => s.status === "fallido")?.label ?? flow.error ?? "un paso"}». El
+          resultado parcial quedó guardado; no se reintenta automáticamente.
+        </p>
+      )}
+      {!!flow.outcomes?.length && (
+        <ul className="small" aria-label="Resultado por proceso">
+          {flow.outcomes.map((o) => (
+            <li key={o.key}>
+              {o.key}:{" "}
+              {o.pending_reason
+                ? (pendingLabels[o.pending_reason] ?? o.pending_reason)
+                : "con análisis"}
+              {o.group ? ` · ${o.group}` : ""}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * «Analizar documentos de los nuevos elegibles»: muestra el plan, comprueba la sesión cuando
+ * hace falta inventario, pide confirmación y sigue el progreso. Nunca reintenta.
+ */
+export function NacionalDocuments() {
+  const client = useQueryClient();
+  const [dialog, setDialog] = useState(false);
+  const confirming = useRef(false);
+  const status = useQuery({
+    queryKey: ["nacional-documents"],
+    queryFn: nacionalApi.documentsStatus,
+    retry: false,
+    refetchInterval: (query) => (query.state.data?.active ? 2000 : false),
+  });
+  const readiness = useMutation({ mutationFn: nacionalApi.documentsReadiness });
+  const start = useMutation({
+    mutationFn: nacionalApi.documentsStart,
+    onSettled: () => {
+      setDialog(false);
+      readiness.reset();
+      void client.invalidateQueries({ queryKey: ["nacional-documents"] });
+    },
+  });
+  const flow = status.data?.flow ?? null;
+  const active = !!status.data?.active;
+  const previous = useRef<string | null>(null);
+  const flowState = flow ? `${flow.flow_id}:${flow.status}` : null;
+  useEffect(() => {
+    if (previous.current?.endsWith(":ejecutando") && flowState !== previous.current) {
+      void client.invalidateQueries({ queryKey: ["nacional"] });
+      void client.invalidateQueries({ queryKey: ["nacional-run"] });
+    }
+    previous.current = flowState;
+  }, [client, flowState]);
+
+  if (status.isError) return null;
+  const plan = readiness.data?.plan;
+  const open = () => {
+    if (readiness.isPending || active) return;
+    setDialog(true);
+    start.reset();
+    readiness.mutate();
+  };
+  const confirm = () => {
+    const id = readiness.data?.confirmation_id;
+    if (!id || confirming.current || start.isPending) return;
+    confirming.current = true;
+    start.mutate(id, { onSettled: () => (confirming.current = false) });
+  };
+  return (
+    <div>
+      <button
+        className="btn"
+        disabled={active || readiness.isPending || start.isPending || dialog}
+        onClick={open}
+      >
+        {active ? "Análisis documental en curso…" : "Analizar documentos de los nuevos elegibles"}
+      </button>
+      {dialog && (
+        <div className="card" role="dialog" aria-modal="true" aria-label="Análisis documental">
+          {readiness.isPending && <p role="status">Preparando el plan (sin conexión)…</p>}
+          {readiness.isError && (
+            <p role="alert">No fue posible preparar el plan. No se ejecutó nada.</p>
+          )}
+          {readiness.data?.busy && (
+            <p role="alert">Hay una búsqueda o un análisis en curso; espere a que termine.</p>
+          )}
+          {plan && !readiness.data?.busy && (
+            <>
+              <h2>Analizar documentos de los nuevos elegibles</h2>
+              {plan.items.length === 0 ? (
+                <p>No hay procesos que puedan avanzar ahora.</p>
+              ) : (
+                <>
+                  <p>Entran al análisis ({plan.items.length}):</p>
+                  <ul>
+                    {plan.items.map((item) => (
+                      <ItemRow key={item.key} item={item} />
+                    ))}
+                  </ul>
+                </>
+              )}
+              {!!plan.excluded.length && (
+                <details>
+                  <summary>No entran ({plan.excluded.length})</summary>
+                  <ul>
+                    {plan.excluded.map((item) => (
+                      <ItemRow key={item.key} item={item} />
+                    ))}
+                  </ul>
+                </details>
+              )}
+              <p className="small">
+                Límites: hasta {plan.limits.processes} procesos · inventario ≤{" "}
+                {plan.limits.inventory_credits} créditos internos y {plan.limits.inventory_seconds}{" "}
+                s · rector ≤ {plan.limits.document_max_mib} MiB y {plan.limits.document_seconds} s
+                por documento · OCR {plan.limits.ocr_pages_per_governing_document} páginas por
+                rector más una ampliación de {plan.limits.ocr_extension_pages} · sin reintentos.
+                SECOP II solamente; SECOP I queda pendiente de adquisición asistida.
+              </p>
+              {plan.needs_session && !!readiness.data?.checks.length && (
+                <ul className="small" aria-label="Preparación del navegador">
+                  {readiness.data.checks.map((c) => (
+                    <li key={c.name}>
+                      {c.ok ? "✔" : "✖"} {c.name}
+                      {!c.ok && c.instruction ? ` — ${c.instruction}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {plan.needs_session && !readiness.data?.ready && !!plan.items.length && (
+                <p role="alert">
+                  El inventario necesita la sesión lista (Edge dedicado, perfil único, listado de
+                  Contratos en la página 2). No se consultó nada.
+                </p>
+              )}
+              {readiness.data?.ready && !!plan.items.length && (
+                <button className="btn primary" disabled={start.isPending} onClick={confirm}>
+                  Confirmar análisis documental
+                </button>
+              )}{" "}
+            </>
+          )}
+          <button
+            className="btn"
+            disabled={start.isPending}
+            onClick={() => {
+              setDialog(false);
+              readiness.reset();
+            }}
+          >
+            {readiness.data?.ready ? "Cancelar" : "Cerrar"}
+          </button>
+        </div>
+      )}
+      {start.isError && (
+        <p role="alert">
+          {start.error instanceof ApiError && start.error.status === 409
+            ? "No se inició: hay otra ejecución en curso, la confirmación venció o el plan cambió."
+            : "No se pudo iniciar el análisis documental."}{" "}
+          No se reintenta automáticamente.
+        </p>
+      )}
+      {flow && <FlowResult flow={flow} />}
+    </div>
+  );
+}
