@@ -8,7 +8,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-
 LOCAL = Path(__file__).resolve().parents[1] / ".local" / "spike_licitaciones_info"
 CONTRACT_HOSTS = {"col.licitaciones.info", "mcol.licitaciones.info"}
 
@@ -49,14 +48,20 @@ def summarize(body):
     rows = body["data"]
     if any(not isinstance(row, dict) for row in rows):
         raise ValueError("Filas no reconocidas.")
-    fields = ("CodigoProceso", "TextoDepartamento", "Objeto", "FechaPublicacion", "id_fuente_contract", "key_config")
+    fields = (
+        "CodigoProceso",
+        "TextoDepartamento",
+        "Objeto",
+        "FechaPublicacion",
+        "id_fuente_contract",
+        "key_config",
+    )
     return {
         "count": body.get("count"),
         "rows_received": len(rows),
         "first_five": [{key: row.get(key) for key in fields} for row in rows[:5]],
         "enriched_fields_present": {
-            key: sum(key in row for row in rows)
-            for key in ("id_fuente_contract", "key_config")
+            key: sum(key in row for row in rows) for key in ("id_fuente_contract", "key_config")
         },
         "generic_count_warning": str(body.get("count")) == "1337370",
         "requires_manual_comparison": True,
@@ -66,11 +71,17 @@ def summarize(body):
 def observe(playwright, endpoint, minutes):
     # Never launch/create a context/page, navigate, request, or export browser state.
     browser = playwright.chromium.connect_over_cdp(endpoint)
-    pages = [page for context in browser.contexts for page in context.pages if is_contracts_tab(page.url)]
+    pages = [
+        page for context in browser.contexts for page in context.pages if is_contracts_tab(page.url)
+    ]
     if len(pages) != 1:
-        raise ValueError("Debe haber exactamente una pestana Contratos abierta; no se navegara automaticamente.")
+        raise ValueError(
+            "Debe haber exactamente una pestana Contratos abierta; no se navegara automaticamente."
+        )
     page = pages[0]
-    output = LOCAL / ("cdp-observe-" + datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ-") + uuid4().hex[:6])
+    output = LOCAL / (
+        "cdp-observe-" + datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ-") + uuid4().hex[:6]
+    )
     output.mkdir(parents=True, exist_ok=False)
     report = {"mode": "passive_existing_page", "captures": []}
 
@@ -85,7 +96,8 @@ def observe(playwright, endpoint, minutes):
         capture = {
             "observed_at": datetime.now(UTC).isoformat(),
             "host": urlsplit(response.url).hostname,
-            "method": "POST", "path": "/cliente/contratos/get-info/MP",
+            "method": "POST",
+            "path": "/cliente/contratos/get-info/MP",
             "status": response.status,
             "content_type": response.headers.get("content-type", ""),
         }
@@ -103,7 +115,11 @@ def observe(playwright, endpoint, minutes):
     page.on("response", response_received)
     save()
     print("OUTPUT=" + str(output), flush=True)
-    print("Conectado a pestana existente. Observador pasivo: inicia una accion desde la UI para capturar get-info. Ctrl+C desconecta sin cerrar Edge.", flush=True)
+    print(
+        "Conectado a pestana existente. Observador pasivo: inicia una accion desde la UI "
+        "para capturar get-info. Ctrl+C desconecta sin cerrar Edge.",
+        flush=True,
+    )
     deadline = time.monotonic() + minutes * 60
     try:
         while browser.is_connected() and not page.is_closed() and time.monotonic() < deadline:
@@ -131,7 +147,11 @@ def main():
         print("Observacion terminada; navegador externo no cerrado.")
     except Exception as error:
         # Connection errors can include sensitive browser internals: do not dump them.
-        print("No se pudo observar: " + type(error).__name__ + ". Verifica CDP local y una unica pestana Contratos.")
+        print(
+            "No se pudo observar: "
+            + type(error).__name__
+            + ". Verifica CDP local y una unica pestana Contratos."
+        )
         raise SystemExit(1) from None
 
 
