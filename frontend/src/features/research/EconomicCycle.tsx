@@ -121,7 +121,10 @@ export function EconomicCycle({ cycle }: { cycle: EconomicCycleData }) {
               ? `${amount(item.purchase_price.column, item.purchase_price.value)} (${item.purchase_price.origin === "calculated" ? "calculado" : "explícito"})`
               : "Desconocido"}
           </p>
-          <p>Fecha de compra verificada: {item.purchase_date ? formatDate(item.purchase_date) : "Desconocida"}.</p>
+          <p>
+            Fecha de compra verificada:{" "}
+            {item.purchase_date ? formatDate(item.purchase_date) : "Desconocida"}.
+          </p>
           {!!item.conflicts.length && (
             <p role="note">
               Evidencia conflictiva: {item.conflicts.map((f) => FIELDS[f] ?? f).join(", ")}. Se
