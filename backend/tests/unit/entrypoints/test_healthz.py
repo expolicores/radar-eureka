@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from public_procurement.entrypoints.api.app import create_app
 from public_procurement.entrypoints.api.dependencies import get_engine
-from public_procurement.shared.config import MissingConfigurationError
+from public_procurement.shared.config import MissingConfigurationError, Settings
 
 from ...doubles import SECRET_IN_DRIVER_MESSAGE, UnavailableDatabaseEngine
 
@@ -125,8 +125,8 @@ def test_healthz_generates_different_identifiers_when_two_requests_have_no_heade
 def test_create_app_fails_with_spanish_message_when_database_url_is_missing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # Arrange: directorio sin .env y entorno sin DATABASE_URL
-    monkeypatch.chdir(tmp_path)
+    # Arrange: sin .env (la ruta del .env es absoluta, no depende del cwd) y sin DATABASE_URL
+    monkeypatch.setitem(Settings.model_config, "env_file", tmp_path / ".env")
     monkeypatch.delenv("DATABASE_URL", raising=False)
     # Act
     with pytest.raises(MissingConfigurationError) as error:
