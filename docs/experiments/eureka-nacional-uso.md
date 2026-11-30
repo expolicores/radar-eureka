@@ -321,3 +321,111 @@ En hora de Colombia:
   ya tenían revisión humana antes de esa fecha figuran como «No disponible».
 - **Última vez observado:** la corrida de descubrimiento más reciente que lo
   encontró. Los inventarios y las validaciones no cuentan como observación.
+
+## 10. Cuantía, lectura del rector y análisis documental desde la interfaz
+
+### Límite de cuantía
+
+La capacidad comercial se limita a procesos con presupuesto oficial
+**estrictamente inferior a 30.000.000 COP**. El límite está en
+`backend/config/eureka_nacional_budget.v1.json` (`max_budget_exclusive_cop`) y se
+puede cambiar ahí, sin tocar código.
+
+| Presupuesto | Tratamiento |
+|---|---|
+| Menor que el límite | Elegible por cuantía |
+| Igual o superior | Fuera de las oportunidades operativas: pasa a «Descartes» con el motivo «Cuantía igual o superior al límite» |
+| Desconocido, cero o no numérico | «Cuantía por verificar». Nunca se toma como cero |
+
+- **Revisiones humanas:** un proceso revisado y con cuantía alta también sale de
+  las listas operativas, pero conserva su etiqueta y su revisión. No se borra
+  nada.
+- **Dónde se aplica:** vistas, «Nuevos de la última corrida», propuesta de
+  lotes y flujo documental.
+- **Filtro:** «Cuantía» en la lista.
+
+### Lectura progresiva del documento rector (`estructura-v2`)
+
+En los rectores escaneados el OCR ya no avanza página por página desde el
+inicio:
+
+1. Lee la portada y el índice; si el índice señala la sección, va directo a ella.
+2. Sondea páginas repartidas a lo largo del documento (50 %, 35 %, 65 %…).
+3. Cuando encuentra la sección de requisitos habilitantes, experiencia o
+   condiciones de participación, sigue leyendo hacia adelante.
+4. Si tras 12 páginas el caso sigue sin resolverse, hace una sola ampliación de
+   12 páginas dentro del mismo documento. Solo la hace si quedan al menos 24
+   páginas del presupuesto de OCR de la corrida para los demás documentos.
+
+Los límites de la corrida no cambian: 60 páginas y 360 s de OCR por corrida, y
+14 s por pasada de OCR.
+
+La lectura se detiene al encontrar una exigencia explícita al proponente. El
+clasificador no cambió: solo concluye «no exige experiencia» con el rector
+completo, así que una lectura parcial nunca se convierte en ausencia. Una duda
+real sigue como incertidumbre.
+
+Comparación offline sobre los rectores almacenados:
+
+```powershell
+& $python scripts\eureka_nacional_reading_compare.py            # todos
+& $python scripts\eureka_nacional_reading_compare.py --only CO1.NTC.…
+```
+
+El informe se guarda en `panel/reading_comparison/`. No usa red ni descarga
+nada.
+
+### Motivo de pendiente documental
+
+La columna «Documentos» y el detalle indican el motivo real:
+
+- Análisis no iniciado
+- Inventario fallido o incompleto
+- Rector identificado, aún no descargado
+- Documento inaccesible
+- Bloqueado por tamaño
+- Sin documento rector identificado
+- Rector descargado, análisis pendiente
+- Lectura parcial del rector
+
+«No iniciado» nunca se muestra como un fallo de acceso.
+
+### «Analizar documentos de los nuevos elegibles»
+
+El botón está debajo del resultado de la búsqueda. Primero muestra el plan, sin
+conexión:
+
+- **Entran:** procesos SECOP II nuevos de la última corrida con cuantía
+  operativa, sin revisión humana ni evidencia suficiente y que no cierran en
+  las próximas 6 h. Se ordenan por cierre más próximo y entran como máximo 8.
+- **No entran:** el resto, con su motivo. SECOP I aparece como «requiere
+  adquisición asistida», porque su descarga exige el inicio de sesión manual.
+
+Si algún proceso necesita inventario, se comprueba la sesión como en la
+búsqueda: Edge dedicado, perfil único y listado de Contratos en la página 2. Si
+no está lista, no se ejecuta nada.
+
+Al pulsar «Confirmar análisis documental» se ejecutan los comandos existentes,
+con argumentos fijos:
+
+1. reevaluación de la ventana (sin conexión);
+2. plan, preflight pasivo e inventario (`eureka_nacional_inventory_batch.py`,
+   hasta 30 créditos internos y 360 s);
+3. panel;
+4. plan, descarga directa y análisis del rector
+   (`eureka_nacional_targeted_documents.py`: 10 MiB y 12 s por documento,
+   Edge solo ante un HTTP 403, un único intento por documento, OCR local).
+
+Reglas del flujo:
+
+- **Confirmación única:** vale para el plan mostrado. Si el plan cambió, hay que
+  revisarlo de nuevo.
+- **Un solo proceso a la vez:** un candado compartido con la búsqueda impide
+  correr ambos al mismo tiempo.
+- **Sin reintentos:** un paso fallido detiene el flujo y el resultado queda
+  guardado.
+- **Retomar:** lo ya obtenido no se vuelve a descargar, así que un flujo
+  posterior continúa solo con lo pendiente.
+
+El progreso, el resultado por proceso y el motivo de lo pendiente se ven en la
+pestaña. El registro se guarda en `panel/ui_document_flows/`.
