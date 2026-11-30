@@ -21,6 +21,14 @@ const reasonLabels: Record<string, string> = {
   analisis_pendiente_sin_plan: "Rector descargado, análisis pendiente",
 };
 
+const checkTitles: Record<string, string> = {
+  edge: "Edge dedicado abierto (puerto 9232)",
+  tabs: "Una sola pestaña, en Contratos",
+  marker: "Sin marcador preventivo",
+  preflight: "Sesión válida y perfil único configurado",
+  session: "Consulta del listado aceptada hace menos de 15 minutos",
+};
+
 const stageLabels: Record<string, string> = {
   inventario: "Inventario → rector → análisis",
   rector: "Descarga del rector → análisis",
@@ -194,7 +202,7 @@ export function NacionalDocuments() {
                 <ul className="small" aria-label="Preparación del navegador">
                   {readiness.data.checks.map((c) => (
                     <li key={c.name}>
-                      {c.ok ? "✔" : "✖"} {c.name}
+                      {c.ok ? "✔" : "✖"} {checkTitles[c.name] ?? c.name}
                       {!c.ok && c.instruction ? ` — ${c.instruction}` : ""}
                     </li>
                   ))}

@@ -104,8 +104,10 @@ def test_panel_excludes_over_limit_keeps_unknown_and_human_decisions(tmp_path):
     assert records["CO1.NTC.2"]["budget"]["amount_cop"] == 30_000_000  # still queryable
     assert records["CO1.NTC.3"]["view"] == "open"
     assert records["CO1.NTC.3"]["budget"]["status"] == "unknown"
-    assert records["CO1.NTC.4"]["view"] == "open"
+    # Reviewed but over the limit: out of the operational lists, human label unchanged.
+    assert records["CO1.NTC.4"]["view"] == "excluded"
     assert records["CO1.NTC.4"]["group"] == "human_requirement"
+    assert records["CO1.NTC.4"]["human_reviews"] == reviews
     assert records["CO1.NTC.4"]["budget"]["status"] == "over_limit"
     # New in the latest run only when commercially operational.
     assert records["CO1.NTC.1"]["new_in_latest_run"] is True

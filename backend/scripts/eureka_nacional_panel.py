@@ -458,12 +458,14 @@ def consolidate(
         if record["budget"]["status"] == OVER_LIMIT:
             reasons.append("cuantia_igual_o_superior_al_limite")
         record["exclusion_reasons"] = reasons
-        # A human review keeps the process where the operator left it.
+        # A human review keeps the process where the operator left it, except for the budget
+        # limit: a process at or above it is never an operational opportunity. Labels and
+        # human conclusions are untouched either way.
         record["view"] = (
             "history"
             if record["validity"] == "closed"
             else "excluded"
-            if not own and reasons
+            if (not own and reasons) or record["budget"]["status"] == OVER_LIMIT
             else "validity_review"
             if record["validity"] == "unknown"
             else "open"
