@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -10,7 +11,7 @@ _cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
 def scheduler_status(task_name: str) -> dict[str, Any]:
-    if os.name != "nt":
+    if sys.platform != "win32":
         return {"status": "unknown", "next_run": None, "reason": "not_windows"}
     cached = _cache.get(task_name)
     if cached and time.monotonic() - cached[0] < 30:

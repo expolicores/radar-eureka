@@ -2,7 +2,7 @@
 
 import json
 import logging
-import os
+import sys
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -37,16 +37,14 @@ def _lease(path: Path) -> BinaryIO:
             file.write(b"0")
             file.flush()
         file.seek(0)
-        if os.name == "nt":
+        if sys.platform == "win32":
             import msvcrt
 
             msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
 
-            # Unix-only attributes are absent from Windows type stubs.
-            unix_lock: Any = fcntl
-            unix_lock.flock(file, unix_lock.LOCK_EX | unix_lock.LOCK_NB)
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         file.close()
         raise ResearchBusyError("Ya existe una corrida investigativa activa.") from None

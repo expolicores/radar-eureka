@@ -3,7 +3,6 @@
 import hashlib
 import json
 import logging
-import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -12,10 +11,10 @@ from ..domain.content import ExtractionError, ExtractionLimits
 
 
 def memory_limit(max_bytes: int) -> None:
-    if os.name != "nt":
+    if sys.platform != "win32":
         import resource
 
-        resource.setrlimit(resource.RLIMIT_AS, (max_bytes, max_bytes))  # type: ignore[attr-defined]
+        resource.setrlimit(resource.RLIMIT_AS, (max_bytes, max_bytes))
         return
     import ctypes
     from ctypes import wintypes

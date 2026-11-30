@@ -5,6 +5,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ from ..domain.content import (
 from ..domain.quality import assess_text
 from ..ocr_config import OcrPolicy
 from ..ports import DocumentSource
+from .common import NO_WINDOW_FLAGS
 from .isolated import IsolatedExtractor
 from .ocr import probe_engine
 
@@ -65,8 +67,6 @@ class OcrPageExtractor(IsolatedExtractor):
         return self.policy.document_timeout_seconds + 10
 
     def run_worker(self, request: dict[str, Any]) -> subprocess.CompletedProcess[str]:
-        import sys
-
         with subprocess.Popen(
             [sys.executable, "-X", "utf8", "-m", "public_procurement.extraction.adapters.worker"],
             stdin=subprocess.PIPE,
@@ -75,15 +75,15 @@ class OcrPageExtractor(IsolatedExtractor):
             text=True,
             encoding="utf-8",
             start_new_session=os.name != "nt",
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            creationflags=NO_WINDOW_FLAGS,
         ) as worker:
             try:
                 stdout, stderr = worker.communicate(
                     json.dumps(request), timeout=self.worker_timeout()
                 )
             except subprocess.TimeoutExpired:
-                if os.name != "nt":
-                    os.killpg(worker.pid, signal.SIGKILL)  # type: ignore[attr-defined]
+                if sys.platform != "win32":
+                    os.killpg(worker.pid, signal.SIGKILL)
                 else:
                     # Windows worker owns a Job Object with KILL_ON_JOB_CLOSE.
                     worker.kill()
