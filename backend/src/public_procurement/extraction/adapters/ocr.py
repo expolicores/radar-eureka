@@ -14,7 +14,7 @@ from typing import Any
 from ..domain.content import ExtractionError, ExtractionLimits, ExtractionStatus, ParsedContent
 from ..domain.quality import assess_text
 from ..ocr_config import OcrPolicy
-from .common import FragmentBuilder
+from .common import NO_WINDOW_FLAGS, FragmentBuilder
 
 
 def probe_engine(command: str, tessdata: Path | None, policy: OcrPolicy) -> dict[str, Any]:
@@ -27,7 +27,7 @@ def probe_engine(command: str, tessdata: Path | None, policy: OcrPolicy) -> dict
     executable = shutil.which(command)
     if not executable:
         return {"available": False, "error_code": "ocr_unavailable", "libraries": libraries}
-    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    flags = NO_WINDOW_FLAGS
     try:
         result = subprocess.run(  # noqa: S603
             [executable, "--version"],

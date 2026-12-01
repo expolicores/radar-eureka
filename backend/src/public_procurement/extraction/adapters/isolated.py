@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -22,6 +21,7 @@ from ..domain.content import (
 )
 from ..domain.text import NORMALIZATION_VERSION
 from ..ports import DocumentSource
+from .common import NO_WINDOW_FLAGS
 from .format_detection import document_suffix
 
 READERS = {
@@ -68,7 +68,7 @@ class IsolatedExtractor:
             encoding="utf-8",
             capture_output=True,
             timeout=self.worker_timeout(),
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            creationflags=NO_WINDOW_FLAGS,
             check=False,
         )
 

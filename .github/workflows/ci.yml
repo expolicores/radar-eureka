@@ -41,8 +41,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
+      # Los extras del proyecto (foundry, cdp, ocr) son necesarios para tipar y probar
+      # los adaptadores de Azure AI Foundry, Playwright/CDP y OCR.
       - name: Instalar Python 3.12 y dependencias
-        run: uv sync --locked
+        run: uv sync --locked --extra foundry --extra cdp --extra ocr
       - name: Lint
         run: uv run ruff check .
       - name: Formato

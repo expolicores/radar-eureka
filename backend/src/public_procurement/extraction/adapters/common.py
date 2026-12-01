@@ -1,8 +1,16 @@
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 from typing import Any
 
 from ..domain.content import ExtractionError, ExtractionLimits, Fragment
+
+# Solo Windows define CREATE_NO_WINDOW; mypy evalúa esta guarda según la plataforma objetivo.
+if sys.platform == "win32":
+    NO_WINDOW_FLAGS = subprocess.CREATE_NO_WINDOW
+else:
+    NO_WINDOW_FLAGS = 0
 
 
 def check_archive(path: Path, limits: ExtractionLimits) -> None:
