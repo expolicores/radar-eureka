@@ -279,7 +279,7 @@ it("shows the feed freshness note with real dates, without claiming a failure", 
   renderWithProviders(<NacionalRun />);
 
   const note = await screen.findByLabelText("Frescura del feed");
-  expect(note).toHaveTextContent("Búsqueda fuera del horario hábil.");
+  expect(note).toHaveTextContent("Frescura del feed.");
   expect(note).toHaveTextContent("viernes 27-11-2026 18:25");
   expect(note).toHaveTextContent("31,1 h");
   expect(note).not.toHaveTextContent(/falló/);

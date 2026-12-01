@@ -113,7 +113,7 @@ function RunResult({ run }: { run: RunRecord }) {
             {run.freshness.level === "advertencia"
               ? "Atraso anormal del feed. "
               : run.freshness.level === "informativo"
-                ? "Búsqueda fuera del horario hábil. "
+                ? "Frescura del feed. "
                 : "Feed al día. "}
           </strong>
           {run.freshness.message}
