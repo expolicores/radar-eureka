@@ -1,0 +1,20 @@
+{
+  "documents": [
+    {
+      "constancia": "26-13-14851414",
+      "content_type": "application/pdf",
+      "document_id": "secop1:26-13-14851414:8d5c9bbb0a84e00326e826cd3def37a82723c59c17479377bf8092424aa06d3b",
+      "observed_size": 255827,
+      "provenance": {
+        "acquisition_outcome": "stored",
+        "acquisition_run": "en01-target_uc9h1l8y",
+        "origin": "eureka-nacional",
+        "receipt_key": "secop1:26-13-14851414:8d5c9bbb0a84e00326e826cd3def37a82723c59c17479377bf8092424aa06d3b:pdf",
+        "receipt_runs": "en01-target_uc9h1l8y"
+      },
+      "relative_path": "/2020/2020Q2/2026/DA/21509215/26-13-14851414/DA_PROCESO_26-13-14851414_21509215_140899271.pdf",
+      "sha256": "48547ead869cce1cada616c42fd82e2e2899d50a4dfe7d40987032dbafd2c311"
+    }
+  ],
+  "format": "secop1-verified-binaries/v1"
+}
