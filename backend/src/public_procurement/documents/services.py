@@ -12,9 +12,17 @@ from public_procurement.ingestion.services import ProcessReference, build_proces
 from public_procurement.shared.config import Settings
 
 from .adapters.local_storage import LocalBinaryStorage
+from .adapters.routing import DatasetRoutingDownloader
 from .adapters.secop import SecopDownloader
+from .adapters.secop1_verified import (
+    Secop1CatalogError,
+    Secop1VerifiedCatalog,
+    VerifiedSecop1Downloader,
+)
 from .adapters.socrata import SocrataDocumentSource
 from .domain.document import (
+    DOCUMENT_DATASET,
+    SECOP1_DOCUMENT_DATASET,
     AcquisitionError,
     Document,
     DocumentVersion,
@@ -25,13 +33,17 @@ from .ports import BinaryStorage, DocumentDownloader, DocumentInventorySource
 from .repositories import SqlDocumentRepository
 
 __all__ = [
+    "SECOP1_DOCUMENT_DATASET",
     "AcquisitionError",
     "Document",
     "DocumentService",
     "DocumentVersion",
     "DownloadSummary",
+    "Secop1CatalogError",
+    "Secop1VerifiedCatalog",
     "SourceDocument",
     "build_document_service",
+    "load_secop1_verified_catalog",
 ]
 
 
@@ -175,6 +187,11 @@ def build_document_inventory_source() -> SocrataDocumentSource:
     return SocrataDocumentSource()
 
 
+def load_secop1_verified_catalog(settings: Settings) -> Secop1VerifiedCatalog:
+    """Catálogo local de binarios SECOP I verificados; vacío si no está configurado."""
+    return Secop1VerifiedCatalog(settings.secop1_verified_binaries_path)
+
+
 def build_document_service(
     sessions: sessionmaker[Session],
     settings: Settings,
@@ -188,6 +205,16 @@ def build_document_service(
         from .adapters.retry import RetryOnceDownloader
 
         downloader = RetryOnceDownloader(downloader)  # type: ignore[assignment]
+    if settings.eureka_secop1_documents_enabled:
+        # SECOP II conserva exactamente su adaptador; SECOP I solo ingiere binarios verificados.
+        downloader = DatasetRoutingDownloader(  # type: ignore[assignment]
+            {
+                DOCUMENT_DATASET: downloader,
+                SECOP1_DOCUMENT_DATASET: VerifiedSecop1Downloader(
+                    load_secop1_verified_catalog(settings), settings.document_max_bytes
+                ),
+            }
+        )
     return DocumentService(
         sessions,
         build_process_query_service(sessions),

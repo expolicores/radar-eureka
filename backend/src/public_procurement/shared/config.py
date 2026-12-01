@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     local_storage_path: Path = Path(__file__).resolve().parents[3] / ".local" / "documents"
     document_timeout_seconds: PositiveFloat = 120
     document_max_bytes: PositiveInt = 50 * 1024 * 1024
+    # SECOP I: inventario del proveedor + binarios verificados locales; nunca descarga en vivo.
+    eureka_secop1_documents_enabled: bool = False
+    secop1_verified_binaries_path: Path | None = None
     extraction_timeout_seconds: PositiveFloat = 60
     extraction_max_bytes: PositiveInt = 50 * 1024 * 1024
     extraction_max_chars: PositiveInt = 2_000_000
@@ -136,6 +139,14 @@ class Settings(BaseSettings):
         if not value.is_absolute():
             value = Path(__file__).resolve().parents[3] / value
         return value.resolve()
+
+    @field_validator("secop1_verified_binaries_path", mode="before")
+    @classmethod
+    def _resolve_optional_path(cls, value: object) -> Path | None:
+        # Vacío significa "no configurado", nunca el directorio actual.
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return cls._resolve_storage_path(Path(str(value)))
 
     @field_validator("extraction_tessdata_path", mode="before")
     @classmethod

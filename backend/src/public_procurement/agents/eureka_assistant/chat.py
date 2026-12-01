@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from public_procurement.shared import secop1
 from public_procurement.shared.config import Settings
 from public_procurement.shared.logging import log_event
 
@@ -23,7 +24,9 @@ from .tools import read_only_tool
 
 logger = logging.getLogger(__name__)
 IDENTITY = re.compile(
-    r"(?:secop:CO1\.(?:NTC|REQ)\.\d+|secop1:\d+-\d+-\d+|licitaciones_info:\d+:\d+)"
+    r"(?:secop:CO1\.(?:NTC|REQ)\.\d+|secop1:"
+    + secop1.CONSTANCIA_PATTERN
+    + r"|licitaciones_info:\d+:\d+)"
 )
 
 

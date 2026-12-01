@@ -10,8 +10,14 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from public_procurement.documents.services import SourceDocument
+from public_procurement.documents.services import (
+    SECOP1_DOCUMENT_DATASET,
+    Secop1VerifiedCatalog,
+    SourceDocument,
+)
+from public_procurement.shared import secop1
 
+from . import secop1_inventory
 from .configuration import resolve_profile_id
 
 BACKEND = Path(__file__).resolve().parents[3]
@@ -37,12 +43,25 @@ class SourceUnavailableError(RuntimeError):
 
 class LicitacionesInfoSource:
     def __init__(
-        self, observer: Callable[[str, dict[str, Any]], None], *, profile_id: str | None = None
+        self,
+        observer: Callable[[str, dict[str, Any]], None],
+        *,
+        profile_id: str | None = None,
+        secop1_catalog: Secop1VerifiedCatalog | None = None,
     ) -> None:
         self.observer = observer
         self.profile_id = resolve_profile_id(profile_id)
         self.modules = validated_modules()
         self.processes: dict[str, dict[str, Any]] = {}
+        # Sin catálogo (flag apagado) SECOP I sigue exactamente en metadata_only.
+        self.secop1_catalog = secop1_catalog
+
+    def _with_secop1_capability(self, process: dict[str, Any]) -> dict[str, Any]:
+        sources = self.modules["sources"]
+        if self.secop1_catalog is None or sources.source_kind(process) != "secop1":
+            return process
+        capability = {"verified": True, "strategy": sources.SECOP1_INVENTORY_STRATEGY}
+        return {**process, "document_capability": capability}
 
     def __enter__(self) -> "LicitacionesInfoSource":
         from playwright.sync_api import sync_playwright
@@ -97,7 +116,8 @@ class LicitacionesInfoSource:
         if code not in (0, 2):
             raise RuntimeError("Discovery no completado")
         discovery["processes"] = [
-            self.modules["sources"].annotate_source(p) for p in discovery["processes"]
+            self.modules["sources"].annotate_source(self._with_secop1_capability(p))
+            for p in discovery["processes"]
         ]
         self.processes = {
             p["source_identity"]: p for p in discovery["processes"] if p.get("source_identity")
@@ -113,6 +133,8 @@ class LicitacionesInfoSource:
         if not self.modules["sources"].document_capable(process):
             self.observer("metadata_only", {"source": self.modules["sources"].source_kind(process)})
             return []
+        if self.modules["sources"].source_kind(process) == "secop1":
+            return self._fetch_secop1(notice, process)
         row = {
             "idContrato": int(process["id_contrato"]),
             "id_fuente_contract": int(process["id_fuente_contract"]),
@@ -135,6 +157,47 @@ class LicitacionesInfoSource:
                 d.source_url,
             )
             for d in selected
+        ]
+
+    def _fetch_secop1(self, notice: str, process: dict[str, Any]) -> list[SourceDocument]:
+        """Inventario del proveedor + solo documentos con binario verificado local."""
+        constancia = secop1.constancia_from_identity(notice)
+        if constancia is None or self.secop1_catalog is None:
+            self.observer("metadata_only", {"source": "secop1"})
+            return []
+        inventory = secop1_inventory.fetch_inventory(
+            self.client.post,
+            id_contrato=int(process["id_contrato"]),
+            id_fuente_contract=int(process["id_fuente_contract"]),
+            constancia=constancia,
+        )
+        self.observer("inventory", {"count": len(inventory.documents)})
+        if inventory.issues:
+            self.observer("secop1_inventory_issues", {"count": len(inventory.issues)})
+        # Misma regla de selección existente para SECOP II; sin reglas nuevas para SECOP I.
+        select = importlib.import_module("spike_licitaciones_info").select_documents
+        selected = select(inventory.documents, 2)
+        self.observer("documents_selected", {"count": len(selected)})
+        catalog = self.secop1_catalog
+        available = [d for d in selected if catalog.find(d.document_id, d.relative_path)]
+        if len(available) != len(selected):
+            self.observer(
+                "secop1_documents_pending",
+                {"pending": len(selected) - len(available), "available": len(available)},
+            )
+        return [
+            SourceDocument(
+                d.document_id,
+                notice,
+                d.original_name
+                if Path(d.original_name).suffix
+                else f"{d.original_name}.{d.extension}",
+                None,
+                None,
+                SECOP1_DOCUMENT_DATASET,
+                d.relative_path,
+            )
+            for d in available
         ]
 
     def review(self, pipeline: Any, reference: str) -> dict[str, Any]:

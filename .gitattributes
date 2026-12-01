@@ -1,2 +1,4 @@
 # Los fixtures PDF deben conservar sus bytes y offsets internos en cualquier plataforma.
 *.pdf binary
+# Binarios SECOP I verificados: direccionados por SHA-256, sin extensión; nunca normalizar.
+backend/tests/fixtures/secop1/**/sha256/** binary

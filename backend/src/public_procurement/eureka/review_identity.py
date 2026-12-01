@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from public_procurement.ingestion.services import canonical_process_identity
+from public_procurement.shared import secop1
 
 
 def observation_identity(item: dict[str, Any]) -> str:
@@ -31,7 +32,9 @@ def review_aliases(observations: list[dict[str, Any]]) -> dict[str, str]:
         if not isinstance(local, str) or not re.fullmatch(r"licitaciones_info:\d+:\d+", local):
             continue
         official = observation_identity(item)
-        if re.fullmatch(r"secop:CO1\.(?:NTC|REQ)\.\d+|secop1:\d+-\d+-\d+", official):
+        if re.fullmatch(
+            r"secop:CO1\.(?:NTC|REQ)\.\d+", official
+        ) or secop1.constancia_from_identity(official):
             candidates.setdefault(local, set()).add(official)
     # An ambiguous local identifier is not proof of equivalence.
     return {local: next(iter(values)) for local, values in candidates.items() if len(values) == 1}

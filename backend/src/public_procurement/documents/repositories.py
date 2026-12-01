@@ -20,6 +20,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 from public_procurement.shared.persistence import Base
 
 from .domain.document import (
+    SUPPORTED_DOCUMENT_DATASETS,
     AcquisitionStatus,
     Document,
     DocumentVersion,
@@ -40,6 +41,7 @@ class DocumentRecord(Base):
     original_name: Mapped[str] = mapped_column(Text)
     fecha_carga: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
     source_url: Mapped[str | None] = mapped_column(Text)
+    acquisition_reference: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16))
     last_error_code: Mapped[str | None] = mapped_column(String(64))
     last_error_message: Mapped[str | None] = mapped_column(Text)
@@ -96,6 +98,7 @@ def _source(record: DocumentRecord) -> SourceDocument:
         record.fecha_carga,
         record.source_url,
         record.dataset_id,
+        record.acquisition_reference,
     )
 
 
@@ -111,7 +114,9 @@ class SqlDocumentRepository:
         else:
             condition = DocumentRecord.id == identifier
         record = self.session.scalars(
-            select(DocumentRecord).where(condition, DocumentRecord.dataset_id == "dmgg-8hin")
+            select(DocumentRecord).where(
+                condition, DocumentRecord.dataset_id.in_(sorted(SUPPORTED_DOCUMENT_DATASETS))
+            )
         ).one_or_none()
         return (
             Document(record.id, _source(record), AcquisitionStatus(record.status))
@@ -181,6 +186,7 @@ class SqlDocumentRepository:
             original_name=source.original_name,
             fecha_carga=source.fecha_carga,
             source_url=source.source_url,
+            acquisition_reference=source.acquisition_reference,
         )
         statement = insert(DocumentRecord).values(
             id=uuid.uuid4(),
@@ -201,6 +207,9 @@ class SqlDocumentRepository:
                                 DocumentRecord.original_name.is_distinct_from(source.original_name),
                                 DocumentRecord.fecha_carga.is_distinct_from(source.fecha_carga),
                                 DocumentRecord.source_url.is_distinct_from(source.source_url),
+                                DocumentRecord.acquisition_reference.is_distinct_from(
+                                    source.acquisition_reference
+                                ),
                             ),
                             AcquisitionStatus.PENDING.value,
                         ),

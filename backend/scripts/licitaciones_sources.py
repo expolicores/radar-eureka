@@ -3,6 +3,11 @@
 import re
 from urllib.parse import parse_qs, urlsplit
 
+from public_procurement.shared import secop1
+
+# Única estrategia que habilita inventario SECOP I; la asigna solo el flag de Eureka.
+SECOP1_INVENTORY_STRATEGY = "secop1_inventory"
+
 
 def public_url(value):
     try:
@@ -49,9 +54,10 @@ def process_identity(process):
     if re.fullmatch(r"CO1\.(?:NTC|REQ)\.\d+", reference):
         return reference
     if source_kind(process) == "secop1":
-        constancy = parse_qs(parsed.query).get("numConstancia", [""])[0]
-        if constancy and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", constancy):
-            return "secop1:" + constancy
+        values = parse_qs(parsed.query).get("numConstancia", [])
+        constancy = secop1.valid_constancia(values[0]) if len(values) == 1 else None
+        if constancy:
+            return secop1.process_identity(constancy)
     # Provider contract ID is stable within the existing provider/profile namespace.
     identifier = str(process.get("id_contrato") or "")
     profile = str(process.get("profile_id") or "")
@@ -72,6 +78,15 @@ def process_identity(process):
 def document_capable(process):
     # Only a demonstrated strategy, not origin alone, authorizes an inventory request.
     capability = process.get("document_capability", {})
+    if source_kind(process) == "secop1":
+        # SECOP I declara idUltimaFase nulo; la constancia es su identidad documental.
+        return bool(
+            capability.get("verified") is True
+            and capability.get("strategy") == SECOP1_INVENTORY_STRATEGY
+            and secop1.constancia_from_identity(process_identity(process))
+            and process.get("id_contrato")
+            and process.get("id_fuente_contract")
+        )
     verified = (
         capability.get("verified") is True
         and capability.get("strategy") == "licitaciones_inventory"
