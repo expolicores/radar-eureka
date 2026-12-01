@@ -75,10 +75,13 @@ class ReplayClient:
         rows = [
             [
                 d["name"],
-                f"<img src='/img/extensiones/{d['extension']}.svg' />",
-                f"<span>{d['displayed_size']}</span>",
+                # Markup real observado en Licitaciones.info (2026-12-01). El replay no
+                # conserva la fecha publicada: la celda queda vacía, nunca inventada.
+                f"<img src='/img/extensiones/{d['extension']}.svg' class='table_icono_tipo' />",
+                f"<span class='text-nowrap'>{d['displayed_size']}</span>",
                 "",
-                f"<a onclick='window.openDocumentoSecop1(\"{d['relative_path']}\")'>Descargar</a>",
+                f"<a onclick='window.openDocumentoSecop1(\"{d['relative_path']}\")'>"
+                "<i class='icon-Descargas-click'></i> Descargar</a>",
             ]
             for d in documents
         ]

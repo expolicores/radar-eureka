@@ -55,10 +55,11 @@ def inventory_body(names):
     rows = [
         [
             name,
-            "<img src='/img/extensiones/pdf.svg' />",
-            "<span>552 KB</span>",
-            "26-11-2026",
-            f"<a onclick='window.openDocumentoSecop1(\"{path(n)}\")'>Descargar</a>",
+            "<img src='/img/extensiones/pdf.svg' class='table_icono_tipo' />",
+            "<span class='text-nowrap'>552 KB</span>",
+            "26-11-2026 <br> 06:27 pm",
+            f"<a onclick='window.openDocumentoSecop1(\"{path(n)}\")'>"
+            "<i class='icon-Descargas-click'></i> Descargar</a>",
         ]
         for n, name in enumerate(names, 1)
     ]

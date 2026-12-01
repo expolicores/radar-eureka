@@ -21,7 +21,8 @@ def row(name, relative_path, size="5.39 MB", extension="pdf"):
         f"<img src='/img/extensiones/{extension}.svg' class='table_icono_tipo' />",
         f"<span class='text-nowrap'>{size}</span>",
         "26-11-2026 <br> 06:27 pm",
-        f"<a onclick='window.openDocumentoSecop1(\"{relative_path}\")'><i></i> Descargar</a>",
+        f"<a onclick='window.openDocumentoSecop1(\"{relative_path}\")'>"
+        "<i class='icon-Descargas-click'></i> Descargar</a>",
     ]
 
 
@@ -31,6 +32,42 @@ def body(rows, count=None):
         "cantidad": len(rows) if count is None else count,
         "documentos": {"encabezados": HEADERS, "campos": rows},
     }
+
+
+# Fila real, literal, de Licitaciones.info (MC-MC-055-2026, Coromoro; observada 2026-12-01).
+REAL_CONSTANCIA = "26-13-14855102"
+REAL_PATH = (
+    "/2020/2020Q2/2026/INVMC/268217011/26-13-14855102/"
+    "INVMC_PROCESO_26-13-14855102_268217011_141008811.pdf"
+)
+REAL_ROW = [
+    "Invitación",
+    "<img src='/img/extensiones/pdf.svg' class='table_icono_tipo' />",
+    "<span class='text-nowrap'>7.95 MB</span>",
+    "30-11-2026 <br> 06:19 pm",
+    "<a onclick='window.openDocumentoSecop1(\"" + REAL_PATH + "\")'>"
+    "<i class='icon-Descargas-click'></i> Descargar</a>",
+]
+
+
+def test_real_provider_row_is_parsed_into_identity_and_acquisition_reference():
+    # Arrange
+    payload = {
+        "status": 1,
+        "cantidad": 1,
+        "documentos": {"encabezados": HEADERS, "campos": [REAL_ROW]},
+    }
+    # Act
+    parsed = inventory.parse_page(payload, REAL_CONSTANCIA)
+    # Assert
+    assert parsed.issues == []
+    (document,) = parsed.documents
+    assert document.original_name == "Invitación"
+    assert document.extension == "pdf"
+    assert document.displayed_size == "7.95 MB"
+    assert document.displayed_size_bytes == round(7.95 * 1024**2)
+    assert document.relative_path == REAL_PATH
+    assert document.document_id == secop1.document_identity(REAL_CONSTANCIA, REAL_PATH)
 
 
 def test_parse_page_builds_verifiable_references_without_urls():
