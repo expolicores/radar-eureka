@@ -24,7 +24,7 @@ import json
 import re
 from pathlib import Path
 
-from eureka_nacional_experience import NON_GOVERNING_TITLE, document_title
+from eureka_nacional_experience import NEG, NON_GOVERNING_TITLE, assertion, document_title
 from spike_licitaciones_info import normalized
 
 CATEGORIES = (
@@ -172,7 +172,9 @@ def habilitating_sections(document):
         for key in ("_number", "_letter", "_outer", "_last_item", "_last_letter"):
             section.pop(key)
         body = " ".join(normalized(line) for line in lines)
-        terms = sorted({match.group() for match in EXPERIENCE_TERMS.finditer(body)})
+        terms = sorted(
+            {match.group() for match in EXPERIENCE_TERMS.finditer(without_explicit_waivers(body))}
+        )
         items = [" ".join(line.split())[:80] for line in lines if ITEM.match(normalized(line))]
         found.append(
             {
@@ -192,6 +194,23 @@ def habilitating_sections(document):
             }
         )
     return found
+
+
+SENTENCE_END = re.compile(r"(?<=[.;])\s+")
+
+
+def without_explicit_waivers(body):
+    """Section text minus the sentences the classifier reads as an explicit waiver.
+
+    A habilitating list whose only experience mention is «3.1 EXPERIENCIA: no se exigirá
+    experiencia…» does not list experience as a requirement. Qualified or contradicted
+    waivers are not removed (the classifier does not read them as waivers)."""
+    kept = []
+    for sentence in SENTENCE_END.split(body):
+        result = assertion(sentence) if "experiencia" in sentence else None
+        if not (result and result[0] == NEG):
+            kept.append(sentence)
+    return " ".join(kept)
 
 
 def load_human_reviews(path=HUMAN_REVIEWS_FILE):

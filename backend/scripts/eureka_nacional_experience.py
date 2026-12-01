@@ -80,6 +80,38 @@ DOUBLE_NEGATIVE = re.compile(
     r"\bno se (?:aceptaran|aceptan|admitiran|admiten) (?:las )?ofertas "
     r"que no acredit(?:en|an)\s+(?:(?:la|su)\s+)?experiencia\b"
 )
+# A waiver only fails when what remains of the clause is about experience itself: the waived
+# experience is qualified («no se exige experiencia específica / mínima adicional») or another
+# experience is still demanded («se exige experiencia general en…»). Words of the procedure
+# («mínima cuantía», «menor cuantía») or demands on other subjects («se exige actividad en el
+# RUT») never cancel it.
+WAIVER_QUALIFIER = r"(?:minima|especifica|general|adicional|previa|diferente|distinta)"
+PROCEDURE_AMOUNT = re.compile(r"\b(?:minima|menor) cuantia\b")
+QUALIFIED_AFTER_WAIVER = re.compile(rf"^\s*(?:[a-z]+\s+)?{WAIVER_QUALIFIER}\b")
+QUALIFIED_EXPERIENCE = re.compile(
+    rf"\bexperiencia\s+(?:[a-z]+\s+)?{WAIVER_QUALIFIER}\b|\b{WAIVER_QUALIFIER}\s+(?:de\s+)?experiencia\b"
+)
+EXPERIENCE_OBJECT = re.compile(
+    r"\b(?:experiencia|contratos?\s+(?:ejecutados?|celebrados?|terminados?|similares|"
+    r"suscritos?|liquidados?)|certificaci(?:on|ones)\s+de\s+(?:experiencia|contratos?))\b"
+)
+
+
+def qualified_waiver(text, match):
+    after = PROCEDURE_AMOUNT.sub(" ", text[match.end() :])
+    rest = PROCEDURE_AMOUNT.sub(" ", NEGATIVE.sub(" ", text))
+    return bool(QUALIFIED_AFTER_WAIVER.search(after) or QUALIFIED_EXPERIENCE.search(rest))
+
+
+def experience_demand(rest):
+    """A positive demand in the rest of the clause whose object is experience or contracts."""
+    for demand in POSITIVE.finditer(rest):
+        window = re.split(r"[.;:]\s", rest[demand.start() : demand.end() + 140], maxsplit=1)[0]
+        if EXPERIENCE_OBJECT.search(window):
+            return True
+    return False
+
+
 GENERAL_OR_HYPOTHETICAL = re.compile(
     r"\b(?:no (?:estan|estaran) obligadas|podra(?:n)? (?:exigir|establecer)|"
     r"si (?:la|el|se)|cuando (?:sea[n]?|se|resulte[n]?)|en caso de|si aplica)\b"
@@ -473,16 +505,14 @@ def assertion(
         return NEG, "heading_scoped_waiver"
     if DOUBLE_NEGATIVE.search(text):
         return REQ, "offer_rejected_without_experience"
-    if match := NEGATIVE.search(text):
-        rest = NEGATIVE.sub("", text)
-        if (
-            not re.search(r"\bno\b", text[: match.start()])
-            and not POSITIVE.search(rest)
-            and not re.search(
-                r"\b(?:minima|especifica|general|adicional|previa|diferente|distinta)\b", rest
-            )
-        ):
-            return NEG, "explicit_waiver"
+    match = NEGATIVE.search(text)
+    if (
+        match
+        and not re.search(r"\bno\b", text[: match.start()])
+        and not qualified_waiver(text, match)
+        and not experience_demand(NEGATIVE.sub(" ", text))
+    ):
+        return NEG, "explicit_waiver"
     submission = BIDDER_CONTRACT_SUBMISSION.search(text)
     if (
         submission
