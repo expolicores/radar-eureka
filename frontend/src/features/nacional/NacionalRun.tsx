@@ -103,6 +103,22 @@ function RunResult({ run }: { run: RunRecord }) {
             : ""}
         </p>
       )}
+      {terminal && run.freshness && run.freshness.level !== "sin_datos" && (
+        <p
+          className={run.freshness.level === "al_dia" ? "small" : "notice"}
+          role={run.freshness.level === "advertencia" ? "alert" : "note"}
+          aria-label="Frescura del feed"
+        >
+          <strong>
+            {run.freshness.level === "advertencia"
+              ? "Atraso anormal del feed. "
+              : run.freshness.level === "informativo"
+                ? "Búsqueda fuera del horario hábil. "
+                : "Feed al día. "}
+          </strong>
+          {run.freshness.message}
+        </p>
+      )}
       {terminal &&
         (run.window_covered ? (
           <p className="small">La paginación alcanzó el inicio de la ventana de 3 días.</p>

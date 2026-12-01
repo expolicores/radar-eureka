@@ -1,0 +1,12 @@
+{
+  "version": "eureka-nacional-business-calendar-v1",
+  "purpose": "Franja hábil usada solo para interpretar la frescura del feed de Licitaciones.info. No cambia ninguna búsqueda.",
+  "timezone": "America/Bogota",
+  "business_days": [0, 1, 2, 3, 4],
+  "business_start": "09:00",
+  "business_end": "18:30",
+  "abnormal_delay_hours": 3,
+  "observed_basis": "Historial EN-01 del 19-11 al 29-11-2026: en horario hábil el atraso máximo observado fue 1,8 h; lo publicado después de las 18:30 apareció la mañana hábil siguiente (lunes 23-11 18:38–23:45 → martes 24-11 10:10); el fin de semana 28/29-11 el feed se mantuvo en el viernes 27-11 18:25.",
+  "holidays_note": "Festivos de fecha fija de Colombia para 2026. Los festivos trasladables (Ley Emiliani) deben agregarse aquí; mientras no estén, ese día se trata como hábil y la advertencia lo dice con prudencia.",
+  "holidays": ["2026-01-01", "2026-05-01", "2026-07-20", "2026-08-07", "2026-12-08", "2026-12-25"]
+}

@@ -257,3 +257,57 @@ it("the panel is reloaded when an observed run finishes", async () => {
     expect(new URL(request.url).pathname.startsWith("/api/nacional/")).toBe(true);
   }
 });
+
+it("shows the feed freshness note with real dates, without claiming a failure", async () => {
+  mockApi((path) =>
+    path === "/api/nacional/run/status"
+      ? {
+          body: {
+            active: false,
+            run: {
+              ...finished,
+              freshness: {
+                level: "informativo",
+                message:
+                  "El aviso más reciente recibido es del viernes 27-11-2026 18:25, 31,1 h antes del inicio de la búsqueda (domingo 29-11-2026 01:30). Según nuestro historial, conviene repetir la búsqueda un día hábil después de las 09:00 (recomendación basada en el historial, no una garantía).",
+              },
+            },
+          },
+        }
+      : undefined,
+  );
+  renderWithProviders(<NacionalRun />);
+
+  const note = await screen.findByLabelText("Frescura del feed");
+  expect(note).toHaveTextContent("Búsqueda fuera del horario hábil.");
+  expect(note).toHaveTextContent("viernes 27-11-2026 18:25");
+  expect(note).toHaveTextContent("31,1 h");
+  expect(note).not.toHaveTextContent(/falló/);
+  expect(note).toHaveAttribute("role", "note");
+});
+
+it("an abnormal delay during business hours is an alert", async () => {
+  mockApi((path) =>
+    path === "/api/nacional/run/status"
+      ? {
+          body: {
+            active: false,
+            run: {
+              ...finished,
+              freshness: {
+                level: "advertencia",
+                message:
+                  "El aviso más reciente recibido es del viernes 27-11-2026 18:25. La fuente podría estar pendiente de actualización; esto no indica por sí solo una falla del proveedor.",
+              },
+            },
+          },
+        }
+      : undefined,
+  );
+  renderWithProviders(<NacionalRun />);
+
+  const alert = await screen.findByLabelText("Frescura del feed");
+  expect(alert).toHaveAttribute("role", "alert");
+  expect(alert).toHaveTextContent("Atraso anormal del feed.");
+  expect(alert).toHaveTextContent("podría estar pendiente de actualización");
+});

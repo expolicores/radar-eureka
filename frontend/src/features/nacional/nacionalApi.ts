@@ -212,6 +212,19 @@ export type RunRecord = {
   duplicates_known?: number;
   new_eligible?: string[];
   panel_refreshed?: boolean;
+  freshness?: Freshness;
+};
+
+/** Frescura del feed calculada con metadatos guardados de la corrida (sin consultas). */
+export type Freshness = {
+  level: "al_dia" | "informativo" | "advertencia" | "sin_datos";
+  message: string;
+  newest_published?: string;
+  started_at?: string;
+  age_hours?: number;
+  delay_vs_business_hours?: number;
+  reference_business_moment?: string;
+  business_hours?: boolean;
 };
 
 export type FlowItem = {

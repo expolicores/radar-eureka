@@ -171,7 +171,10 @@ def consolidate(
         moment = discovery_moment(data)
         observed = ("discovery", moment) if moment else ("file", _file_moment(run))
         eligible = {}
-        if moment and processes:
+        # «New in the latest run» follows national searches only: a department-scoped check
+        # (for instance a coverage probe) still contributes dates, but never becomes "latest".
+        national = (data.get("geography") or {}).get("scope") != "departments"
+        if moment and processes and national:
             discoveries.append((moment, run.name, eligible))
         for process in processes:
             if not isinstance(process, dict) or not process.get("process_reference"):

@@ -27,6 +27,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import eureka_nacional_feed_freshness as freshness
 import eureka_nacional_panel as panel_module
 from eureka_nacional_budget import OVER_LIMIT, assess_budget, load_budget_policy
 from licitaciones_freshness import BOGOTA
@@ -289,4 +290,11 @@ class RunController:
                 }
         files = sorted(self.dir.glob("[0-9]*.json")) if self.dir.exists() else []
         last = panel_module.read_json(files[-1], None) if files else None
+        if last and last.get("coverage"):
+            # Computed from stored metadata only (no request).
+            coverage = last["coverage"]
+            last["freshness"] = freshness.assess(
+                coverage.get("newest_published_seen"),
+                coverage.get("window_end") or last.get("started_at"),
+            )
         return {"active": False, "run": last, "stale_lock": self._lock_path().exists()}

@@ -486,3 +486,79 @@ descubrimiento y nunca se trata como nuevo.
 
 Para el inventario, cada proceso parte de la corrida de descubrimiento más
 reciente que lo observó. Lo ya descargado o intentado no se vuelve a pedir.
+
+## 12. Frescura del feed y comprobación de cobertura de Casanare
+
+### Advertencia de frescura
+
+El resumen de cada búsqueda muestra:
+
+- el aviso más reciente recibido;
+- su antigüedad respecto del inicio de la búsqueda;
+- uno de estos niveles:
+
+| Nivel | Cuándo aparece |
+|---|---|
+| Feed al día | En horario hábil, con un atraso dentro de lo habitual |
+| Búsqueda fuera del horario hábil (informativo) | De noche, en fin de semana o en festivo. Según nuestro historial, lo publicado en esas franjas ha aparecido el siguiente día hábil. Recomienda repetir la búsqueda un día hábil después de las 9:00. Es una recomendación basada en el historial, no una garantía |
+| Atraso anormal del feed (advertencia) | El aviso más reciente es más de 3 h anterior a la última franja hábil. Indica que la fuente podría estar pendiente de actualización. No afirma que el proveedor falló |
+
+El cálculo usa solo los metadatos guardados de la corrida y no hace ninguna
+consulta. La franja hábil (lunes a viernes, de 9:00 a 18:30), el umbral y los
+festivos están en `backend/config/eureka_nacional_business_calendar.v1.json`.
+Los festivos trasladables de Colombia deben agregarse a ese archivo.
+
+### Comprobación de cobertura de Casanare (pendiente de autorización)
+
+**Caso:** Personería Municipal de Sabanalarga, SECOP I 26-13-14853913,
+invitación publicada el 28-11-2026.
+
+**El filtro por departamento se aplica en el proveedor.** `ubicacion_filter`
+viaja en cada solicitud. Las corridas previas limitadas a Boyacá y Huila
+recibieron 234 de 240 avisos de esos dos departamentos; los demás eran avisos
+multidepartamentales, que el control local marca. Por eso una página de la
+comprobación son los avisos más recientes de Casanare dentro del perfil, no avisos
+nacionales filtrados después.
+
+**Archivo de geografía:**
+`backend/scripts/eureka_nacional_geography_casanare(from_licitaciones_info).v1.json`.
+
+- Tiene 19 ubicaciones, con prefijo 4009, derivadas de la captura nacional.
+- La geografía nacional habitual no cambia.
+- El código 4009 se dedujo del orden de los prefijos y se corroboró con las
+  anclas 4006 (Boyacá) y 4017 (Huila) y con los 19 municipios de Casanare.
+- Cada corrida verifica el departamento de cada aviso recibido.
+
+**Comando.** Ejecutarlo solo con autorización y en un día hábil después de las
+9:00. Antes, preparar el navegador como para cualquier búsqueda (Edge dedicado,
+sesión y listado en la página 2) y no usar el botón de la interfaz mientras
+corre:
+
+```powershell
+cd "C:\Users\juank\Desktop\EUREKA NACIONAL\backend"
+$env:PYTHONPATH = "$PWD\src;$PWD\scripts"
+$py = "C:\Users\juank\Desktop\COMPRAS PUBLICAS\backend\.venv\Scripts\python.exe"
+& $py scripts\eureka_nacional_en01.py --exploratory --discovery-only --include-secop1 `
+  --processes 15 --discovery-pages 2 --recent-days 7 `
+  --geography "scripts\eureka_nacional_geography_casanare(from_licitaciones_info).v1.json"
+```
+
+**Costo:** como máximo 3 unidades internas de procesamiento (comprobación de
+sesión y hasta 2 páginas de 30 avisos). Sin inventarios, descargas ni envíos. Se
+detiene antes si la página ya pasa del inicio de la ventana.
+
+**Lectura del resultado,** sin consultas, con el nombre `en01-…` que imprime la
+corrida:
+
+```powershell
+& $py scripts\eureka_nacional_coverage_check.py en01-xxxxxxxx
+```
+
+| Resultado | Condición | Significado |
+|---|---|---|
+| Positivo | El proceso llegó, por constancia o por código PMSC-MC-No. 03-2026 | Estaba pendiente de indexación el 29-11 y el perfil sí lo incluye |
+| Negativo | No llegó, aunque la corrida terminó limpia, las filas son de Casanare, el feed ya trae avisos posteriores al fin de semana y las páginas llegan a antes del 28-11 | El perfil no lo incluye o el proveedor no lo indexó; hay que revisar el perfil antes de concluir |
+| Inconcluso | Cualquier otro caso: error de sesión o de corrida, feed todavía en el 27-11 18:25, páginas que no llegan al 28-11, o filas que no son de Casanare | No se afirma ausencia |
+
+La comprobación no altera «Nuevos de la última corrida»: esa vista solo
+considera búsquedas nacionales.

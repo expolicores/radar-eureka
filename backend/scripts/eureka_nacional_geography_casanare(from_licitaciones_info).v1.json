@@ -1,0 +1,38 @@
+{
+  "source": "Licitaciones.info",
+  "scope": "departments",
+  "derived_from": "eureka_nacional_geography(from_licitaciones_info).v1.json",
+  "derived_from_sha256": "f4f1d02fd12e1738402c8ef4a261ff1d13a427198f26293b0d024fa8afd0619b",
+  "department_codes": {
+    "4009": "Casanare"
+  },
+  "code_evidence": {
+    "4009": "Inferido de la captura nacional y corroborado offline: los prefijos departamentales siguen el orden alfabético de los departamentos (anclas confirmadas 4006 Boyacá con 123 municipios y 4017 Huila con 37); el prefijo 4009 corresponde a Casanare y tiene exactamente 19 identificadores, el número de municipios del departamento. Cada corrida verifica además TextoDepartamento de cada aviso (geography_mismatch)."
+  },
+  "purpose": "Comprobación puntual de cobertura (caso Sabanalarga, SECOP I 26-13-14853913). No reemplaza la geografía nacional habitual.",
+  "expected_departments": [
+    "Casanare"
+  ],
+  "location_count": 19,
+  "location_ids": [
+    "4009001",
+    "4009002",
+    "4009003",
+    "4009004",
+    "4009005",
+    "4009006",
+    "4009007",
+    "4009008",
+    "4009009",
+    "4009010",
+    "4009011",
+    "4009012",
+    "4009013",
+    "4009014",
+    "4009015",
+    "4009016",
+    "4009017",
+    "4009018",
+    "4009019"
+  ]
+}
