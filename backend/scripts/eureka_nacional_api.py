@@ -28,6 +28,7 @@ import eureka_nacional_reviews as reviews_module
 from eureka_nacional_findings import HUMAN_REVIEWS_FILE
 from eureka_nacional_ui_documents import DocumentFlow
 from eureka_nacional_ui_run import RunController
+from eureka_nacional_ui_secop1 import Secop1Assist
 from licitaciones_freshness import BOGOTA
 
 PREFIX = "/api/nacional"
@@ -390,7 +391,7 @@ def refresh_panel(store):
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 
 
-def make_handler(store, forbidden=(), runs=None, documents=None):
+def make_handler(store, forbidden=(), runs=None, documents=None, secop1=None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "EurekaNacional/1"
 
@@ -437,28 +438,60 @@ def make_handler(store, forbidden=(), runs=None, documents=None):
                 return self.reply(HTTPStatus.OK, runs.status())
             if path == "/documents/status" and documents is not None:
                 return self.reply(HTTPStatus.OK, documents.status())
+            if path == "/secop1/status" and secop1 is not None:
+                return self.reply(HTTPStatus.OK, secop1.status())
             return self.reply(HTTPStatus.NOT_FOUND, {"detail": "Ruta no encontrada"})
 
         def local_request(self):
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
             return self.client_address[0] in {"127.0.0.1", "::1"} and host in LOCAL_HOSTS
 
-        def documents_action(self, path):
-            if documents is None or not self.local_request():
-                return self.reply(HTTPStatus.FORBIDDEN, {"detail": "Acción solo local"})
-            if path == "/documents/readiness":
-                return self.reply(HTTPStatus.OK, documents.readiness())
+        def small_body(self):
             try:
                 length = min(int(self.headers.get("Content-Length") or 0), 2_000)
                 body = json.loads(self.rfile.read(length) or b"{}")
             except ValueError:
+                return None
+            return body if isinstance(body, dict) else {}
+
+        def documents_action(self, path):
+            if documents is None or not self.local_request():
+                return self.reply(HTTPStatus.FORBIDDEN, {"detail": "Acción solo local"})
+            body = self.small_body()
+            if body is None:
                 return self.reply(HTTPStatus.BAD_REQUEST, {"detail": "Cuerpo inválido"})
+            if path == "/documents/readiness":
+                # Only a server-defined scope can be chosen («pending» or «run»).
+                scope = body.get("scope") if body.get("scope") in {"pending", "run"} else "pending"
+                return self.reply(HTTPStatus.OK, documents.readiness(scope))
             # Only the confirmation id is read; commands and items come from the server plan.
             result = documents.start(
                 body.get("confirmation_id") if isinstance(body, dict) else None
             )
             status = HTTPStatus.ACCEPTED if result["started"] else HTTPStatus.CONFLICT
             return self.reply(status, result)
+
+        def secop1_action(self, path):
+            if secop1 is None or not self.local_request():
+                return self.reply(HTTPStatus.FORBIDDEN, {"detail": "Acción solo local"})
+            body = self.small_body()
+            if body is None:
+                return self.reply(HTTPStatus.BAD_REQUEST, {"detail": "Cuerpo inválido"})
+            if path == "/secop1/readiness":
+                return self.reply(HTTPStatus.OK, secop1.readiness(str(body.get("run") or "")))
+            if path == "/secop1/start":
+                result = secop1.start(body.get("confirmation_id"))
+                ok = result["started"]
+            elif path == "/secop1/operator-ready":
+                result = secop1.operator_ready()
+                ok = result["accepted"]
+            elif path == "/secop1/confirm":
+                result = secop1.confirm(body.get("batch_sha256"))
+                ok = result["accepted"]
+            else:
+                result = secop1.stop()
+                ok = result["accepted"]
+            return self.reply(HTTPStatus.ACCEPTED if ok else HTTPStatus.CONFLICT, result)
 
         def run_action(self, path):
             if runs is None or not self.local_request():
@@ -485,6 +518,14 @@ def make_handler(store, forbidden=(), runs=None, documents=None):
                 return self.run_action(path)
             if path in {"/documents/readiness", "/documents/start"}:
                 return self.documents_action(path)
+            if path in {
+                "/secop1/readiness",
+                "/secop1/start",
+                "/secop1/operator-ready",
+                "/secop1/confirm",
+                "/secop1/stop",
+            }:
+                return self.secop1_action(path)
             if path == "/refresh":
                 started = refresh_panel(store)
                 return self.reply(HTTPStatus.ACCEPTED, {"started": started})
@@ -520,8 +561,9 @@ def main(argv=None):
     store.load()
     runs = RunController(runner.OUTPUT_ROOT, refresh=lambda: rebuild_panel(store))
     flows = DocumentFlow(runner.OUTPUT_ROOT, refresh=lambda: rebuild_panel(store))
+    assist = Secop1Assist(runner.OUTPUT_ROOT, refresh=lambda: rebuild_panel(store))
     server = ThreadingHTTPServer(
-        ("127.0.0.1", args.port), make_handler(store, forbidden, runs, flows)
+        ("127.0.0.1", args.port), make_handler(store, forbidden, runs, flows, assist)
     )
     print(f"API nacional (solo lectura local) en http://127.0.0.1:{args.port}{PREFIX}", flush=True)
     try:

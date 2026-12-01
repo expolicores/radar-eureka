@@ -98,7 +98,9 @@ it("shows the plan with included and excluded processes before anything runs", a
 
   expect(await screen.findByText(/CO1.NTC.11283826/)).toBeInTheDocument();
   expect(screen.getByText(/Inventario → rector → análisis/)).toBeInTheDocument();
-  expect(screen.getByText(/Requiere adquisición asistida \(SECOP I\)/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/SECOP I inventariado: requiere adquisición asistida/),
+  ).toBeInTheDocument();
   expect(screen.getByText(/sin reintentos/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
   expect(posts(fetchMock, "/documents/start")).toHaveLength(0);
@@ -293,4 +295,90 @@ it("summarizes pending work: next batch, deferred for later lots, manual and exc
   expect(screen.getAllByText(/diferido antes/)).toHaveLength(2);
   expect(screen.getByText(/Cuantía igual o superior al límite: 443/)).toBeInTheDocument();
   expect(screen.getAllByText(/Ya tiene revisión humana/)).toHaveLength(2); // count + row
+});
+
+it("the run analysis lists every authorized operation and sends only the scope", async () => {
+  const runPlan = {
+    ...plan,
+    scope: "run",
+    batches: 3,
+    items: Array.from({ length: 24 }, (_, i) => ({
+      key: `CO1.NTC.${200 + i}`,
+      entity_name: `Entidad ${i}`,
+      amount_cop: 5000000,
+      deadline_at: "2026-12-02T10:00:00-05:00",
+      stage: "inventario",
+      batch: Math.floor(i / 8) + 1,
+      commercial_priority: i < 16 ? "A" : "B",
+    })),
+    secop1_lots: [
+      {
+        source_run: "en01-33rywnj9",
+        constancias: ["26-13-14853913"],
+        items: [
+          { key: "secop1:26-13-14853913", entity_name: "PERSONERÍA", stage: "inventario_secop1" },
+        ],
+      },
+    ],
+    authorized: {
+      secop2_processes: 24,
+      secop2_batches: 3,
+      secop2_inventory_credits_max: 90,
+      secop2_inventory_credits_expected: 51,
+      secop2_document_downloads_max: 24,
+      secop1_inventory_processes: 1,
+      secop1_inventory_lots: 1,
+      secop1_inventory_credits_max: 1,
+      secop1_document_downloads: 0,
+    },
+    limits: { ...limits, secop1_lot: 5, batches: 3 },
+  };
+  const fetchMock = mockApi((path) => {
+    if (path === "/api/nacional/documents/status") return { body: { active: false, flow: null } };
+    if (path === "/api/nacional/documents/readiness") return { body: { ...ready, plan: runPlan } };
+    return undefined;
+  });
+  renderWithProviders(<NacionalDocuments />);
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Analizar documentos de esta corrida" }),
+  );
+
+  const authorized = await screen.findByLabelText("Operaciones autorizadas");
+  expect(authorized).toHaveTextContent("24 procesos SECOP II en 3 lote(s) de hasta 8");
+  expect(authorized).toHaveTextContent("hasta 90 unidades internas (habitual ≈ 51)");
+  expect(authorized).toHaveTextContent("hasta 24 descargas de documento rector");
+  expect(authorized).toHaveTextContent("Inventario de 1 procesos SECOP I");
+  expect(authorized).toHaveTextContent("Sin descargas SECOP I");
+  expect(screen.getAllByText(/lote 3/).length).toBeGreaterThan(0);
+  const request = posts(fetchMock, "/documents/readiness")[0]![0];
+  expect(await request.clone().json()).toEqual({ scope: "run" });
+});
+
+it("a paused run explains the session step and that nothing is repeated", async () => {
+  mockApi((path) =>
+    path === "/api/nacional/documents/status"
+      ? {
+          body: {
+            active: false,
+            flow: {
+              flow_id: "f2",
+              status: "pausada",
+              pause_reason: "sesion_requiere_intervencion:preflight_stale",
+              started_at: "2026-12-01T08:00:00-05:00",
+              finished_at: "2026-12-01T08:20:00-05:00",
+              plan,
+              steps: [step("inventario", "Inventariar documentos en Licitaciones.info", "ok")],
+              batch_results: [{ batch: 1, outcomes: [] }],
+            },
+          },
+        }
+      : undefined,
+  );
+  renderWithProviders(<NacionalDocuments />);
+
+  expect(await screen.findByText("Pausado: requiere su intervención")).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent(/página 2/);
+  expect(screen.getByRole("alert")).toHaveTextContent(/sin\s+repetir inventarios ni descargas/);
+  expect(screen.getByText(/Lotes completados: 1/)).toBeInTheDocument();
 });

@@ -35,6 +35,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import eureka_nacional_en01 as runner
 import eureka_nacional_inventory_batch as inventory_batch
 import eureka_nacional_next_lot as next_lot
 import eureka_nacional_panel as panel_module
@@ -50,6 +51,8 @@ CONFIRMATION_SECONDS = 600
 SCRIPTS = Path(__file__).resolve().parent
 TESSERACT = os.environ.get("EUREKA_TESSERACT", r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 STEP_TIMEOUTS = {
+    "cola_secop1": 180,
+    "inventario_secop1": 420,
     "reevaluacion": 180,
     "inventario_plan": 120,
     "inventario_preflight": 180,
@@ -59,6 +62,8 @@ STEP_TIMEOUTS = {
     "analisis": 600,
 }
 LABELS = {
+    "cola_secop1": "Preparar la cola SECOP I de la corrida (sin conexión)",
+    "inventario_secop1": "Inventariar SECOP I en Licitaciones.info (máximo 5)",
     "reevaluacion": "Preparar la ventana de la corrida (sin conexión)",
     "inventario_plan": "Planear el inventario de documentos",
     "inventario_preflight": "Comprobar la sesión antes del inventario (pasiva)",
@@ -85,6 +90,7 @@ def digest(value):
 # Pending reasons that need a person (never retried automatically) and those the flow can
 # advance with the existing commands.
 MANUAL_REASONS = {
+    "secop1_inventario_pendiente",
     "requiere_adquisicion_asistida",
     "bloqueado_por_tamano",
     "inventario_incompleto",
@@ -189,48 +195,139 @@ def summary(record, **extra):
     }
 
 
-def build_plan(panel, now):
-    """Every eligible document pending, not only the latest run's new processes."""
-    pending = [
-        r
-        for r in panel.get("records", [])
-        if r.get("pending_reason") and r.get("validity") != "closed"
-    ]
-    candidates, manual, excluded = [], [], []
-    for record in sorted(pending, key=lambda r: priority(r, now)):
+MAX_BATCHES = 3  # SECOP II batches per confirmation of a run
+SECOP1_LOT = 5  # SECOP I inventory: existing maximum per lot
+MAX_SECOP1_LOTS = 3
+SCOPES = {"pending", "run"}
+
+
+def run_priority(record, now):
+    """Run scope: open with time to bid, closing day first; within the same closing day,
+    commercial priority A before B; then closing time."""
+    deadline = panel_module.parse_deadline(record.get("deadline_at"))
+    tier = 1 if record.get("validity") != "open" or deadline is None else 0
+    day = deadline.astimezone(BOGOTA).date().isoformat() if deadline else "9999"
+    commercial = {"A": 0, "B": 1}.get((record.get("commercial") or {}).get("priority"), 2)
+    return (tier, day, commercial, record.get("deadline_at") or "9999", record["key"])
+
+
+def secop1_inventory_ready(record):
+    """SECOP I process whose documents have not been inventoried yet (no assisted step)."""
+    return record.get("source") == "secop1" and record.get("documents_status") == "sin_inventario"
+
+
+def build_plan(panel, now, scope="pending"):
+    """Document work for every eligible pending process («pending», one batch) or for the
+    latest national run («run»: up to three SECOP II batches and up to three SECOP I
+    inventory lots under a single confirmation that lists every operation)."""
+    if scope not in SCOPES:
+        raise ValueError("Alcance de plan desconocido.")
+    records = panel.get("records", [])
+    if scope == "run":
+        latest = panel.get("latest_discovery") or {}
+        wanted = set(latest.get("new_candidates") or [])
+        universe = [r for r in records if r["key"] in wanted]
+        order = run_priority
+        batches_allowed = MAX_BATCHES
+    else:
+        latest = {}
+        universe = [r for r in records if r.get("pending_reason") and r.get("validity") != "closed"]
+        order = priority
+        batches_allowed = 1
+    candidates, secop1, manual, excluded = [], [], [], []
+    for record in sorted(universe, key=lambda r: order(r, now)):
         reason = exclusion(record, now)
+        if reason is None and record.get("validity") == "closed":
+            reason = "cerrado"
         if reason is not None:
             excluded.append(summary(record, reason=reason))
+            continue
+        if scope == "run" and secop1_inventory_ready(record):
+            secop1.append(record)
             continue
         step, why = stage(record)
         if step is None:
             manual.append(summary(record, reason=why))
         else:
             candidates.append((record, step))
+    capacity = MAX_PROCESSES * batches_allowed
     items = [
-        summary(record, stage=step, source_run=source_run(record))
-        for record, step in candidates[:MAX_PROCESSES]
+        summary(
+            record,
+            stage=step,
+            source_run=source_run(record),
+            batch=index // MAX_PROCESSES + 1,
+            commercial_priority=(record.get("commercial") or {}).get("priority"),
+        )
+        for index, (record, step) in enumerate(candidates[:capacity])
     ]
     deferred = [
         summary(record, stage=step, reason="limite_operativo_del_lote")
-        for record, step in candidates[MAX_PROCESSES:]
+        for record, step in candidates[capacity:]
     ]
+    lots = {}
+    for record in secop1:
+        lots.setdefault(source_run(record), []).append(record)
+    secop1_lots, secop1_deferred = [], []
+    for run, group in lots.items():
+        for start in range(0, len(group), SECOP1_LOT):
+            chunk = group[start : start + SECOP1_LOT]
+            if len(secop1_lots) < MAX_SECOP1_LOTS:
+                secop1_lots.append(
+                    {
+                        "source_run": run,
+                        "constancias": [r["key"].removeprefix("secop1:") for r in chunk],
+                        "items": [summary(r, stage="inventario_secop1") for r in chunk],
+                    }
+                )
+            else:
+                secop1_deferred.extend(
+                    summary(r, stage="inventario_secop1", reason="limite_operativo_del_lote")
+                    for r in chunk
+                )
+    batches = max((i["batch"] for i in items), default=0)
+    secop1_count = sum(len(lot["constancias"]) for lot in secop1_lots)
     plan = {
+        "scope": scope,
+        "run": latest.get("run"),
         "items": items,
-        "deferred": deferred,
+        "batches": batches,
+        "secop1_lots": secop1_lots,
+        "deferred": deferred + secop1_deferred,
         "manual": manual,
         "excluded": excluded,
         "counts": {
-            "pending_eligible": len(candidates) + len(manual),
+            "pending_eligible": len(candidates) + len(manual) + len(secop1),
             "automatic": len(candidates),
             "next_batch": len(items),
-            "deferred": len(deferred),
+            "deferred": len(deferred) + len(secop1_deferred),
             "manual": len(manual),
             "excluded": len(excluded),
+            "batches": batches,
+            "secop1_inventory": secop1_count,
         },
         "excluded_by_reason": dict(sorted(Counter(e["reason"] for e in excluded).items())),
+        # Every operation this confirmation can authorize; nothing beyond it is executed.
+        "authorized": {
+            "secop2_processes": len(items),
+            "secop2_batches": batches,
+            "secop2_inventory_credits_max": inventory_batch.CREDIT_LIMIT
+            * len({(i["batch"], i["source_run"]) for i in items if i["stage"] == "inventario"}),
+            # Usual cost of an inventory: one bootstrap plus about two credits per process.
+            "secop2_inventory_credits_expected": sum(
+                1 + 2 * sum(1 for i in items if i["batch"] == batch and i["stage"] == "inventario")
+                for batch in {i["batch"] for i in items if i["stage"] == "inventario"}
+            ),
+            "secop2_document_downloads_max": len(items),
+            "secop1_inventory_processes": secop1_count,
+            "secop1_inventory_lots": len(secop1_lots),
+            "secop1_inventory_credits_max": secop1_count,
+            "secop1_document_downloads": 0,
+        },
         "limits": {
             "processes": MAX_PROCESSES,
+            "batches": batches_allowed,
+            "secop1_lot": SECOP1_LOT,
             "inventory_credits": inventory_batch.CREDIT_LIMIT,
             "inventory_seconds": inventory_batch.DURATION_SECONDS,
             "document_max_mib": targeted.DEFAULT_MAX_BYTES // (1024 * 1024),
@@ -241,9 +338,15 @@ def build_plan(panel, now):
             "ocr_run_seconds": 360,
             "retries": 0,
         },
-        "needs_session": any(i["stage"] == "inventario" for i in items),
+        "needs_session": bool(secop1_lots) or any(i["stage"] == "inventario" for i in items),
     }
-    plan["plan_sha256"] = digest([(i["key"], i["stage"], i.get("source_run")) for i in items])
+    plan["plan_sha256"] = digest(
+        {
+            "scope": scope,
+            "items": [(i["key"], i["stage"], i.get("source_run"), i["batch"]) for i in items],
+            "secop1": [(lot["source_run"], lot["constancias"]) for lot in secop1_lots],
+        }
+    )
     return plan
 
 
@@ -286,21 +389,21 @@ class DocumentFlow:
 
     # ------------------------------------------------------------ plan and confirmation
 
-    def plan(self):
+    def plan(self, scope="pending"):
         panel = panel_module.read_json(self.root / panel_module.PANEL_DIR / "panel.json", {})
-        return build_plan(panel or {"records": []}, self.now())
+        return build_plan(panel or {"records": []}, self.now(), scope)
 
     def _busy(self):
         return self.active is not None or self._lock_path().exists()
 
-    def readiness(self):
-        plan = self.plan()
+    def readiness(self, scope="pending"):
+        plan = self.plan(scope if scope in SCOPES else "pending")
         public = {
             **plan,
             "excluded": [e for e in plan["excluded"] if e["reason"] not in BULK_REASONS],
         }
         payload = {"plan": public, "busy": self._busy(), "ready": False, "checks": []}
-        if payload["busy"] or not plan["items"]:
+        if payload["busy"] or not (plan["items"] or plan["secop1_lots"]):
             return payload
         if plan["needs_session"]:
             result = self.check()
@@ -311,7 +414,9 @@ class DocumentFlow:
         if payload["ready"]:
             token = secrets.token_urlsafe(18)
             with self.lock:
-                self.confirmations = {token: (self.clock.time(), plan["plan_sha256"])}
+                self.confirmations = {
+                    token: (self.clock.time(), plan["plan_sha256"], plan["scope"])
+                }
             payload["confirmation_id"] = token
         return payload
 
@@ -320,7 +425,7 @@ class DocumentFlow:
             issued = self.confirmations.pop(str(confirmation_id or ""), None)
             if issued is None or self.clock.time() - issued[0] > CONFIRMATION_SECONDS:
                 return {"started": False, "reason": "confirmacion_invalida_o_vencida"}
-            plan = self.plan()
+            plan = self.plan(issued[2])
             if plan["plan_sha256"] != issued[1]:
                 return {"started": False, "reason": "el_plan_cambio_vuelva_a_revisarlo"}
             if self._busy():
@@ -346,7 +451,7 @@ class DocumentFlow:
 
     # ------------------------------------------------------------ execution
 
-    def _step(self, record, name, argv=None, action=None):
+    def _step(self, record, name, argv=None, action=None, accept=(0,)):
         step = {
             "name": name,
             "label": LABELS[name],
@@ -359,7 +464,7 @@ class DocumentFlow:
             if argv is not None:
                 code = self.execute(argv, STEP_TIMEOUTS.get(name, 300))
                 step["exit_code"] = code
-                ok = code == 0
+                ok = code in accept
             else:
                 step["detail"] = action()
                 ok = True
@@ -371,113 +476,28 @@ class DocumentFlow:
         self._save(record)
         if not ok:
             raise StepFailedError(name)
+        return step.get("exit_code")
 
     def _run(self, record):
         plan = record["plan"]
         suffix = "ui" + record["flow_id"][2:8] + record["flow_id"][9:13]
+        record["batch_results"] = []
         try:
-            groups = {}
-            for item in plan["items"]:
-                if item["stage"] == "inventario":
-                    groups.setdefault(item["source_run"], []).append(item["key"])
-            inventory_runs = []
-            for index, (source, keys) in enumerate(sorted(groups.items())):
-                days = self._recent_days(source)
-                if not (self.root / source / f"window_reevaluation_{days}d.json").is_file():
-                    self._step(
-                        record,
-                        "reevaluacion",
-                        python(
-                            "eureka_nacional_window_reevaluation.py", source, "--recent-days", days
-                        ),
-                    )
-                group_suffix = f"{suffix}i{index}"
-                identities = [a for key in keys for a in ("--identity", key)]
-                self._step(
-                    record,
-                    "inventario_plan",
-                    python(
-                        "eureka_nacional_inventory_batch.py",
-                        "plan",
-                        source,
-                        "--recent-days",
-                        days,
-                        *identities,
-                        "--suffix",
-                        group_suffix,
-                    ),
-                )
-                target = f"{inventory_batch.PREFIX}{source[5:]}_{group_suffix}"
-                expected = panel_module.read_json(
-                    self.root / target / inventory_batch.PLAN_FILE, {}
-                )["batch_sha256"]
-                self._step(
-                    record,
-                    "inventario_preflight",
-                    python("eureka_nacional_inventory_batch.py", "preflight", target),
-                )
-                self._step(
-                    record,
-                    "inventario",
-                    python(
-                        "eureka_nacional_inventory_batch.py",
-                        "run",
-                        target,
-                        "--expect-sha256",
-                        expected,
-                    ),
-                )
-                inventory_runs.append(target)
-            if inventory_runs:
-                record["inventory_runs"] = inventory_runs
+            if plan.get("secop1_lots"):
+                self._secop1_inventory(record, plan, suffix)
+            for batch in range(1, (plan.get("batches") or 1) + 1):
+                items = [i for i in plan["items"] if i.get("batch", 1) == batch]
+                if not items:
+                    continue
+                record["current_batch"] = batch
+                self._save(record)
+                self._batch(record, items, f"{suffix}b{batch}")
                 self._step(record, "panel", action=self._refresh_detail)
-            documents = self._governing_lots(plan)
-            record["document_lots"] = [
-                {"run": run, "documents": len(ids)} for run, ids, _ in documents
-            ]
-            for index, (run, ids, expected) in enumerate(documents):
-                target_suffix = f"{suffix}d{index}"
-                docs = [a for doc in ids for a in ("--document", doc)]
-                self._step(
-                    record,
-                    "rectores_plan",
-                    python(
-                        "eureka_nacional_targeted_documents.py",
-                        "plan",
-                        run,
-                        *docs,
-                        "--expect-sha256",
-                        expected,
-                        "--target-suffix",
-                        target_suffix,
-                    ),
-                )
-                target = f"{targeted.TARGET_PREFIX}{run[5:]}_{target_suffix}"
-                self._step(
-                    record,
-                    "descarga",
-                    python(
-                        "eureka_nacional_targeted_documents.py",
-                        "acquire-secop2",
-                        target,
-                        "--expect-sha256",
-                        expected,
-                    ),
-                )
-                self._step(
-                    record,
-                    "analisis",
-                    python(
-                        "eureka_nacional_targeted_documents.py",
-                        "analyze",
-                        target,
-                        "--expect-sha256",
-                        expected,
-                        "--tesseract",
-                        TESSERACT,
-                    ),
-                )
+                record["batch_results"].append({"batch": batch, "outcomes": self._outcomes(items)})
+                self._save(record)
             record["status"] = "finalizada"
+        except PausedError as paused:
+            record.update(status="pausada", pause_reason=paused.reason)
         except StepFailedError as failed:
             record.update(status="detenida", failed_step=failed.name)
         except Exception as error:
@@ -485,7 +505,9 @@ class DocumentFlow:
         finally:
             try:
                 self.refresh()
-                record["outcomes"] = self._outcomes(plan)
+                record["outcomes"] = self._outcomes(
+                    plan["items"] + [i for lot in plan.get("secop1_lots", []) for i in lot["items"]]
+                )
                 record["panel_refreshed"] = True
             except Exception as error:
                 record["refresh_error"] = type(error).__name__
@@ -495,6 +517,152 @@ class DocumentFlow:
                 self.active = None
                 self._lock_path().unlink(missing_ok=True)
 
+    def _secop1_inventory(self, record, plan, suffix):
+        """SECOP I inventory through the existing recovery, from the run's candidate queue
+        (processes the original run did not select). Inventory only: no acquisition."""
+        prepared = set()
+        for lot in plan["secop1_lots"]:
+            source = lot["source_run"]
+            if source not in prepared:
+                self._step(
+                    record,
+                    "cola_secop1",
+                    python(
+                        "eureka_nacional_candidate_queue.py",
+                        source,
+                        "--recent-days",
+                        self._recent_days(source),
+                    ),
+                )
+                prepared.add(source)
+            expected, _ = runner.secop1_recovery_digest(
+                self.root / source, lot["constancias"], from_queue=True, root=self.root
+            )
+            flags = [a for c in lot["constancias"] for a in ("--secop1-constancia", c)]
+            code = self._step(
+                record,
+                "inventario_secop1",
+                python(
+                    "eureka_nacional_en01.py",
+                    "--secop1-inventory-from",
+                    source,
+                    "--secop1-from-queue",
+                    *flags,
+                    "--secop1-expect-sha256",
+                    expected,
+                ),
+                accept=(0, 2),
+            )
+            if code == 2:  # stopped by session or budget: safe pause, never retried
+                raise PausedError("inventario_secop1_detenido_por_sesion_o_presupuesto")
+        self._step(record, "panel", action=self._refresh_detail)
+
+    def _batch(self, record, items, suffix):
+        groups = {}
+        for item in items:
+            if item["stage"] == "inventario":
+                groups.setdefault(item["source_run"], []).append(item["key"])
+        for index, (source, keys) in enumerate(sorted(groups.items())):
+            days = self._recent_days(source)
+            if not (self.root / source / f"window_reevaluation_{days}d.json").is_file():
+                self._step(
+                    record,
+                    "reevaluacion",
+                    python("eureka_nacional_window_reevaluation.py", source, "--recent-days", days),
+                )
+            group_suffix = f"{suffix}i{index}"
+            identities = [a for key in keys for a in ("--identity", key)]
+            self._step(
+                record,
+                "inventario_plan",
+                python(
+                    "eureka_nacional_inventory_batch.py",
+                    "plan",
+                    source,
+                    "--recent-days",
+                    days,
+                    *identities,
+                    "--suffix",
+                    group_suffix,
+                ),
+            )
+            target = f"{inventory_batch.PREFIX}{source[5:]}_{group_suffix}"
+            expected = panel_module.read_json(self.root / target / inventory_batch.PLAN_FILE, {})[
+                "batch_sha256"
+            ]
+            # Revalidation before every inventory: the passive preflight (no feed request).
+            self._step(
+                record,
+                "inventario_preflight",
+                python("eureka_nacional_inventory_batch.py", "preflight", target),
+                accept=(0, 1),
+            )
+            ok, why = inventory_batch.preflight_ok(self.root / target)
+            if not ok:
+                raise PausedError(f"sesion_requiere_intervencion:{why}")
+            self._step(
+                record,
+                "inventario",
+                python(
+                    "eureka_nacional_inventory_batch.py", "run", target, "--expect-sha256", expected
+                ),
+            )
+            stop = (
+                panel_module.read_json(self.root / target / "inventory_summary.json", {}) or {}
+            ).get("stop_reason")
+            if stop in {"session_expired", "invalid_tab"}:
+                self._step(record, "panel", action=self._refresh_detail)
+                raise PausedError(f"sesion_requiere_intervencion:{stop}")
+            record.setdefault("inventory_runs", []).append(target)
+        if groups:
+            self._step(record, "panel", action=self._refresh_detail)
+        documents = self._governing_lots(items)
+        record.setdefault("document_lots", []).extend(
+            {"run": run, "documents": len(ids)} for run, ids, _ in documents
+        )
+        for index, (run, ids, expected) in enumerate(documents):
+            target_suffix = f"{suffix}d{index}"
+            docs = [a for doc in ids for a in ("--document", doc)]
+            self._step(
+                record,
+                "rectores_plan",
+                python(
+                    "eureka_nacional_targeted_documents.py",
+                    "plan",
+                    run,
+                    *docs,
+                    "--expect-sha256",
+                    expected,
+                    "--target-suffix",
+                    target_suffix,
+                ),
+            )
+            target = f"{targeted.TARGET_PREFIX}{run[5:]}_{target_suffix}"
+            self._step(
+                record,
+                "descarga",
+                python(
+                    "eureka_nacional_targeted_documents.py",
+                    "acquire-secop2",
+                    target,
+                    "--expect-sha256",
+                    expected,
+                ),
+            )
+            self._step(
+                record,
+                "analisis",
+                python(
+                    "eureka_nacional_targeted_documents.py",
+                    "analyze",
+                    target,
+                    "--expect-sha256",
+                    expected,
+                    "--tesseract",
+                    TESSERACT,
+                ),
+            )
+
     def _recent_days(self, source):
         data = panel_module.read_json(self.root / source / "processes.json", {}) or {}
         return int(data.get("recent_days") or 3)
@@ -503,10 +671,10 @@ class DocumentFlow:
         self.refresh()
         return "panel regenerado"
 
-    def _governing_lots(self, plan):
+    def _governing_lots(self, items):
         """Governing documents of the planned processes, grouped by the run that holds their
         inventory (computed after a fresh offline consolidation)."""
-        wanted = {i["key"] for i in plan["items"]}
+        wanted = {i["key"] for i in items}
         groups = {}
         for record in self.consolidate()["records"]:
             if record["key"] not in wanted or record.get("inventory") != "complete":
@@ -530,7 +698,7 @@ class DocumentFlow:
             lots.append((run, ids, expected))
         return lots
 
-    def _outcomes(self, plan):
+    def _outcomes(self, items):
         records = {
             r["key"]: r
             for r in (
@@ -538,7 +706,7 @@ class DocumentFlow:
             ).get("records", [])
         }
         rows = []
-        for item in plan["items"]:
+        for item in items:
             record = records.get(item["key"]) or {}
             rows.append(
                 {
@@ -546,6 +714,8 @@ class DocumentFlow:
                     "group": record.get("group"),
                     "documents_status": record.get("documents_status"),
                     "pending_reason": record.get("pending_reason"),
+                    "batch": item.get("batch"),
+                    "stage": item.get("stage"),
                 }
             )
         return rows
@@ -579,3 +749,11 @@ class StepFailedError(Exception):
     def __init__(self, name):
         super().__init__(name)
         self.name = name
+
+
+class PausedError(Exception):
+    """A safe pause: the session needs the operator; nothing is retried automatically."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason

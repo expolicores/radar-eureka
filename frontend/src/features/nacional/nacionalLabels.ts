@@ -2,7 +2,8 @@
 export const pendingLabels: Record<string, string> = {
   no_iniciado: "Pendiente — aún no iniciado",
   diferido_por_limite_del_lote: "Diferido por límite del lote",
-  requiere_adquisicion_asistida: "Requiere adquisición asistida (SECOP I)",
+  secop1_inventario_pendiente: "SECOP I: inventario pendiente",
+  requiere_adquisicion_asistida: "SECOP I inventariado: requiere adquisición asistida",
   inventario_fallido: "Acceso documental fallido (inventario)",
   inventario_incompleto: "Inventario incompleto",
   rector_no_descargado: "Rector identificado, aún no descargado",

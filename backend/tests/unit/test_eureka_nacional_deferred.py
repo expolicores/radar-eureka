@@ -68,7 +68,7 @@ def test_a_selected_process_left_out_of_an_executed_inventory_lot_is_deferred(tm
     assert by_key["CO1.NTC.9"]["pending_reason"] == "diferido_por_limite_del_lote"
     assert by_key["CO1.NTC.1"]["deferred_by_lot"] is None
     # SECOP I is not deferred by the SECOP II lot: it needs assisted acquisition.
-    assert by_key["secop1:26-13-14853902"]["pending_reason"] == "requiere_adquisicion_asistida"
+    assert by_key["secop1:26-13-14853902"]["pending_reason"] == "secop1_inventario_pendiente"
 
 
 def test_deferred_from_a_started_flow_survive_a_new_search_and_keep_their_dates(tmp_path):

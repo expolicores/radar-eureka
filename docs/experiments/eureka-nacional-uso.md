@@ -562,3 +562,63 @@ corrida:
 
 La comprobación no altera «Nuevos de la última corrida»: esa vista solo
 considera búsquedas nacionales.
+
+## 13. Análisis documental operativo: corrida completa, inventario y adquisición SECOP I
+
+### 13.1 «Analizar documentos de esta corrida» (SECOP II)
+
+Disponible después de una búsqueda nacional. Toma los candidatos nuevos de la
+última corrida y arma una vista previa con los procesos concretos.
+
+- **Hasta 3 lotes de 8** (máximo 24 procesos) con una sola confirmación. Cada
+  lote mantiene sus límites individuales: inventario, rector y análisis local.
+- **Prioridad:** abiertos con margen suficiente, el cierre más cercano primero y,
+  a igual día de cierre, prioridad comercial A antes que B.
+- **Exclusiones:** procesos con revisión humana, ya analizados, cerrados, por
+  encima de $30M o con cierre en menos de 6 h.
+- **La confirmación muestra el máximo autorizado** (procesos, lotes, unidades de
+  inventario, descargas de rector). Está ligada al hash del plan: si el plan
+  cambia, se rechaza y hay que volver a revisarlo. Vence a los 10 minutos y sirve
+  una sola vez.
+- **Avance:** antes de cada lote se revalida la sesión con la comprobación pasiva.
+  Si la sesión vence o la pestaña no es válida, la ejecución queda **pausada**:
+  lo hecho queda guardado y, al confirmar de nuevo, se continúa con lo pendiente
+  sin repetir inventarios ni descargas. Ante fallos se detiene; no reintenta.
+- **Panel:** se regenera tras cada lote y se muestra «Lotes completados».
+
+«Analizar documentos pendientes» conserva el comportamiento anterior: un lote
+sobre toda la cola.
+
+### 13.2 Inventario automático SECOP I
+
+En la misma confirmación se incluyen hasta **3 lotes de 5** procesos SECOP I
+elegibles en estado «SECOP I: inventario pendiente». El flujo:
+
+1. Crea la cola de candidatos a partir de los registros persistidos.
+2. Reutiliza el inventario existente con la sesión de Licitaciones.info, con
+   1 unidad por constancia y el hash del lote.
+
+Si se detiene por sesión o presupuesto, la ejecución queda pausada. El
+inventario **no descarga** documentos.
+
+Estados visibles: *inventario pendiente*, *inventariado: requiere adquisición
+asistida* y *analizado*. Inventariado no equivale a adquirido, ni adquirido a
+analizado.
+
+### 13.3 Adquisición asistida SECOP I desde la interfaz
+
+La tarjeta «Adquisición asistida SECOP I» lista las colas inventariadas
+pendientes. El flujo:
+
+1. **Preparar adquisición.** Muestra los documentos (máximo 5), el hash del
+   lote y los límites de tamaño y tiempo.
+2. **Abrir ventana de inicio de sesión.** Se abre una ventana desechable del
+   Edge dedicado. **Usted** inicia sesión; Eureka nunca lo hace.
+3. **Ya inicié sesión.** Se ejecuta la comprobación pasiva.
+4. **Confirmar lote `<hash>`.** Solo se acepta el hash mostrado. Se hace un envío
+   por documento; la adquisición se detiene tras 2 fallos seguidos y no reintenta.
+5. Los rectores adquiridos se analizan localmente y el panel se actualiza.
+
+«Detener» aborta en cualquier momento. Los documentos ya intentados no se
+repiten. Lo no atendido queda pendiente. Ya no hace falta crear archivos de
+bandera a mano.

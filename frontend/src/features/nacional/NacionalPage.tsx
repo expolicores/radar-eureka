@@ -15,6 +15,7 @@ import { NacionalDocuments } from "./NacionalDocuments";
 import { LabelEditor } from "./NacionalLabel";
 import { budgetLabels, exclusionLabels, pendingLabels } from "./nacionalLabels";
 import { NacionalRun } from "./NacionalRun";
+import { NacionalSecop1 } from "./NacionalSecop1";
 
 /** Grupos visibles: la revisión humana va primero y nunca cambia el estado formal. */
 const groupLabels: Record<string, string> = {
@@ -505,6 +506,7 @@ function List() {
       )}
       {summary.data && <NacionalRun />}
       {summary.data && <NacionalDocuments />}
+      {summary.data && <NacionalSecop1 />}
       {view === "new" && summary.data?.latest_discovery && (
         <p className="notice info" role="note">
           Procesos que Eureka encontró por primera vez en la última corrida (

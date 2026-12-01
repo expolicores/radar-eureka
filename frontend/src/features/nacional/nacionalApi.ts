@@ -240,11 +240,32 @@ export type FlowItem = {
   deadline_at?: string | null;
   validity?: string;
   documents_status?: string;
-  stage?: "inventario" | "rector";
+  stage?: "inventario" | "rector" | "inventario_secop1";
   reason?: string;
+  batch?: number;
+  commercial_priority?: string | null;
 };
 
+export type Secop1Lot = { source_run: string; constancias: string[]; items: FlowItem[] };
+
+export type FlowScope = "pending" | "run";
+
 export type FlowPlan = {
+  scope?: FlowScope;
+  run?: string | null;
+  batches?: number;
+  secop1_lots?: Secop1Lot[];
+  authorized?: {
+    secop2_processes: number;
+    secop2_batches: number;
+    secop2_inventory_credits_max: number;
+    secop2_inventory_credits_expected?: number;
+    secop2_document_downloads_max: number;
+    secop1_inventory_processes: number;
+    secop1_inventory_lots: number;
+    secop1_inventory_credits_max: number;
+    secop1_document_downloads: number;
+  };
   items: FlowItem[];
   deferred: FlowItem[];
   manual: FlowItem[];
@@ -256,6 +277,8 @@ export type FlowPlan = {
     deferred: number;
     manual: number;
     excluded: number;
+    batches?: number;
+    secop1_inventory?: number;
   };
   excluded_by_reason: Record<string, number>;
   limits: Record<string, number>;
@@ -283,7 +306,10 @@ export type FlowStep = {
 
 export type FlowRecord = {
   flow_id: string;
-  status: "ejecutando" | "finalizada" | "detenida";
+  status: "ejecutando" | "finalizada" | "detenida" | "pausada";
+  pause_reason?: string;
+  current_batch?: number;
+  batch_results?: { batch: number; outcomes: FlowRecord["outcomes"] }[];
   started_at: string;
   finished_at?: string;
   plan: FlowPlan;
@@ -337,11 +363,11 @@ export const nacionalApi = {
   runStatus: () => call<RunStatus>("/run/status"),
   // Flujo documental: el servidor arma el plan; el navegador solo confirma el plan mostrado.
   documentsStatus: () => call<FlowStatus>("/documents/status"),
-  documentsReadiness: () =>
+  documentsReadiness: (scope: FlowScope = "pending") =>
     call<FlowReadiness>("/documents/readiness", {
       method: "POST",
       headers: writeHeaders,
-      body: "{}",
+      body: JSON.stringify({ scope }),
     }),
   documentsStart: (confirmationId: string) =>
     call<{ started: boolean; flow_id?: string }>("/documents/start", {
@@ -357,4 +383,67 @@ export const nacionalApi = {
       headers: writeHeaders,
       body: JSON.stringify({ confirmation_id: confirmationId }),
     }),
+};
+
+// ------------------------------------------------------------ SECOP I asistido
+
+export type Secop1Document = {
+  key: string;
+  constancia: string;
+  document?: string;
+  displayed_size?: string | null;
+  entity_name?: string;
+  deadline_at?: string | null;
+  validity?: string;
+  commercial_priority?: string | null;
+  human_reviewed?: boolean;
+};
+
+export type Secop1Queue = {
+  run: string;
+  batch_sha256: string;
+  documents: Secop1Document[];
+  already_attempted: number;
+  limits: Record<string, number>;
+};
+
+export type Secop1Session = {
+  session_id: string;
+  run: string;
+  batch_sha256: string;
+  documents: Secop1Document[];
+  status: "ejecutando" | "finalizada" | "detenida";
+  stage?: string | null;
+  stage_label?: string | null;
+  final_stage?: string;
+  reason?: string | null;
+  posts_forwarded?: number;
+  outcomes?: { constancia: string | null; outcome: string; reason?: string | null }[];
+  analysis?: string;
+  started_at: string;
+  finished_at?: string;
+};
+
+export type Secop1Status = {
+  active: boolean;
+  session: Secop1Session | null;
+  queues: Secop1Queue[];
+};
+
+const post = <T>(path: string, body: unknown = {}) =>
+  call<T>(path, { method: "POST", headers: writeHeaders, body: JSON.stringify(body) });
+
+export const secop1Api = {
+  status: () => call<Secop1Status>("/secop1/status"),
+  readiness: (run: string) =>
+    post<{ ready: boolean; busy: boolean; queue?: Secop1Queue; confirmation_id?: string }>(
+      "/secop1/readiness",
+      { run },
+    ),
+  start: (confirmationId: string) =>
+    post<{ started: boolean }>("/secop1/start", { confirmation_id: confirmationId }),
+  operatorReady: () => post<{ accepted: boolean }>("/secop1/operator-ready"),
+  confirm: (batchSha256: string) =>
+    post<{ accepted: boolean }>("/secop1/confirm", { batch_sha256: batchSha256 }),
+  stop: () => post<{ accepted: boolean }>("/secop1/stop"),
 };

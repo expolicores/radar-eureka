@@ -114,6 +114,8 @@ def test_twelve_eligible_give_a_batch_of_eight_and_keep_four_deferred():
         "deferred": 4,
         "manual": 0,
         "excluded": 0,
+        "batches": 1,
+        "secop1_inventory": 0,
     }
 
 
@@ -210,8 +212,11 @@ def test_reviewed_processes_leave_the_pending_work():
 class FakeExecutor:
     """Records each fixed command and imitates the files the real stages write."""
 
-    def __init__(self, root, *, fail_at=None):
+    def __init__(self, root, *, fail_at=None, session_lost_from=None, inventory_stop=None):
         self.root, self.fail_at, self.calls = root, fail_at, []
+        self.session_lost_from = session_lost_from  # nth preflight (1-based) that fails
+        self.inventory_stop = inventory_stop
+        self.preflights = 0
 
     def __call__(self, argv, timeout):
         script, args = Path(argv[1]).name, argv[2:]
@@ -224,6 +229,32 @@ class FakeExecutor:
             target = self.root / f"en01-inv_{args[1][5:]}_{suffix}"
             target.mkdir(parents=True)
             (target / "inventory_plan.json").write_text(json.dumps({"batch_sha256": "inv-h"}))
+        if script == "eureka_nacional_inventory_batch.py" and args[0] == "preflight":
+            self.preflights += 1
+            lost = self.session_lost_from and self.preflights >= self.session_lost_from
+            verdict = {
+                "session": "expired" if lost else "valid",
+                "profile": "only_configured",
+                "profile_count": 1,
+            }
+            (self.root / args[1] / "preflight.json").write_text(
+                json.dumps(
+                    {
+                        "recorded_at": datetime.now(flows.BOGOTA).isoformat(),
+                        "verdict": verdict,
+                        "feed_requests_forwarded": 0,
+                    }
+                )
+            )
+            return 1 if lost else 0
+        if script == "eureka_nacional_inventory_batch.py" and args[0] == "run":
+            (self.root / args[1] / "inventory_summary.json").write_text(
+                json.dumps({"stop_reason": self.inventory_stop})
+            )
+        if script == "eureka_nacional_en01.py":
+            return 2 if self.inventory_stop == "secop1" else 0
+        if script == "eureka_nacional_candidate_queue.py":
+            return 0
         return 0
 
 
@@ -308,7 +339,9 @@ def test_confirmed_flow_chains_the_existing_commands_once(tmp_path, monkeypatch)
     assert result["status"] == "finalizada"
     assert result["panel_refreshed"] is True
     assert refreshed
-    assert [s["status"] for s in result["steps"]] == ["ok"] * 8
+    assert [s["status"] for s in result["steps"]] == [
+        "ok"
+    ] * 9  # includes the panel refresh after the batch
     # Never feed queries, inventories of other processes or uncontrolled downloads.
     flat = " ".join(a for _, args in executor.calls for a in args)
     assert "--discovery" not in flat

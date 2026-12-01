@@ -698,7 +698,9 @@ def pending_reason(record, inventory_failure=None):
         if inventory_failure:
             return "inventario_fallido"
         if record.get("source") == "secop1":
-            return "requiere_adquisicion_asistida"
+            # Not inventoried yet: the run analysis can inventory it (Licitaciones session);
+            # only after that does it need the operator's assisted acquisition.
+            return "secop1_inventario_pendiente"
         return "diferido_por_limite_del_lote" if record.get("deferred_by_lot") else "no_iniciado"
     if state == "inventario_incompleto":
         return "inventario_incompleto"
