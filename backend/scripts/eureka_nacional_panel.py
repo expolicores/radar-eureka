@@ -28,6 +28,8 @@ from licitaciones_freshness import BOGOTA
 
 PANEL_DIR = "panel"
 REVIEW_ENTRIES_FILE = "review_entries.json"
+FLOWS_DIR = "ui_document_flows"
+NEXT_LOT_FILE = "next_lot.json"
 REFRESH_DIR = "findings_refresh"
 URGENT = timedelta(hours=6)
 MIB = 1024 * 1024
@@ -421,6 +423,7 @@ def consolidate(
                 )
 
     # 4. Derived fields.
+    deferrals = lot_deferrals(root)
     for key, record in records.items():
         commercial = assess_commercial(
             profile, record.get("object", ""), "", record.get("unspsc") or []
@@ -482,6 +485,7 @@ def consolidate(
             item for d in record["documents"] for item in focused.get(d["document_id"], [])
         ]
         record["attention"] = attention(record)
+        record["deferred_by_lot"] = deferrals.get(key)
         record["pending_reason"] = pending_reason(record, inventory_failures.get(key))
         record.pop("source_url", None)
     return {
@@ -631,6 +635,50 @@ def attention(record):
 STORED_OUTCOMES = {"stored", "already_present", "reused_receipt"}
 
 
+def lot_deferrals(root):
+    """Processes left out of a document lot only because of its size limit.
+
+    Derived from the persistent records that already exist (no parallel queue):
+
+    * an executed inventory lot of a discovery run: the run's selected, eligible SECOP II
+      processes that the lot did not include;
+    * the lot proposal (``panel/next_lot.json``): its ``deferred`` lists;
+    * document flows started from the interface: processes the plan left out with
+      ``limite_operativo_del_lote``.
+
+    Deferred is neither failed nor discarded: it only says why the work has not started.
+    """
+    deferred = {}
+    planned = {}
+    for path in sorted(root.glob("en01-inv_*/inventory_plan.json")):
+        plan = read_json(path, {}) or {}
+        if plan.get("source_run"):
+            planned.setdefault(plan["source_run"], set()).update(
+                item.get("source_identity") for item in plan.get("items", [])
+            )
+    for source, identities in sorted(planned.items()):
+        data = read_json(root / source / "processes.json", {}) or {}
+        for process in data.get("processes", []) if isinstance(data, dict) else []:
+            if (
+                process.get("sampled")
+                and process.get("source") == "secop2"
+                and not process.get("excluded_reason")
+                and identity_key(process) not in identities
+            ):
+                deferred.setdefault(identity_key(process), f"lote_de_inventario:{source}")
+    proposal = read_json(root / PANEL_DIR / NEXT_LOT_FILE, {}) or {}
+    for lot in proposal.get("lots", []):
+        for key in lot.get("deferred") or []:
+            deferred.setdefault(key, "propuesta_de_lote")
+    for path in sorted((root / PANEL_DIR / FLOWS_DIR).glob("[0-9]*.json")):
+        flow = read_json(path, {}) or {}
+        plan = flow.get("plan") or {}
+        for entry in [*plan.get("deferred", []), *plan.get("excluded", [])]:
+            if entry.get("reason") == "limite_operativo_del_lote":
+                deferred.setdefault(entry["key"], f"lote_documental:{flow.get('flow_id')}")
+    return deferred
+
+
 def pending_reason(record, inventory_failure=None):
     """Why a process still lacks a conclusive documentary reading, or None.
 
@@ -644,7 +692,11 @@ def pending_reason(record, inventory_failure=None):
             return "lectura_parcial"
         return None
     if state == "sin_inventario":
-        return "inventario_fallido" if inventory_failure else "no_iniciado"
+        if inventory_failure:
+            return "inventario_fallido"
+        if record.get("source") == "secop1":
+            return "requiere_adquisicion_asistida"
+        return "diferido_por_limite_del_lote" if record.get("deferred_by_lot") else "no_iniciado"
     if state == "inventario_incompleto":
         return "inventario_incompleto"
     if state == "bloqueado_por_tamano":
@@ -661,7 +713,13 @@ def pending_reason(record, inventory_failure=None):
     failed = any(
         a.get("outcome") not in STORED_OUTCOMES for d in rectors for a in d.get("attempts", [])
     ) or any(e.get("error") for d in rectors for e in d.get("events", []))
-    return "documento_inaccesible" if failed else "rector_no_descargado"
+    if failed:
+        return "documento_inaccesible"
+    return (
+        "requiere_adquisicion_asistida"
+        if record.get("source") == "secop1"
+        else ("rector_no_descargado")
+    )
 
 
 def governing(documents):

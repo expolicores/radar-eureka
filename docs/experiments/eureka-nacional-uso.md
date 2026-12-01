@@ -429,3 +429,60 @@ Reglas del flujo:
 
 El progreso, el resultado por proceso y el motivo de lo pendiente se ven en la
 pestaña. El registro se guarda en `panel/ui_document_flows/`.
+
+## 11. Cola documental: «Analizar documentos pendientes»
+
+El botón trabaja sobre **todos los pendientes documentales elegibles**, no solo
+los nuevos de la última corrida. Un proceso es elegible si cumple todo esto:
+
+- está en «Abiertos» o en «Vigencia por confirmar», sin motivo de exclusión
+  comercial;
+- su cuantía es menor que el límite, o está por verificar;
+- no tiene revisión humana;
+- no tiene ya evidencia documental, salvo lectura parcial;
+- no cierra en las próximas 6 h;
+- no está oculto por la limpieza reversible de pendientes antiguos.
+
+### Motivos de pendiente
+
+| Motivo | Significado |
+|---|---|
+| Pendiente — aún no iniciado | Nunca se intentó |
+| Diferido por límite del lote | Quedó fuera de un lote de 8. **No es un fallo ni un descarte**: sigue pendiente |
+| Requiere adquisición asistida (SECOP I) | Necesita el inicio de sesión manual del operador |
+| Bloqueado por tamaño, inventario incompleto, acceso documental fallido, lectura parcial | Requiere intervención manual. **Nunca se reintenta solo** |
+
+El diferido se deduce de registros que ya existían, sin una cola paralela:
+
+- los lotes de inventario ejecutados: un proceso seleccionado en una corrida
+  cuyo lote se ejecutó sin incluirlo;
+- las listas de diferidos de `panel/next_lot.json`;
+- los flujos iniciados desde la interfaz (`panel/ui_document_flows/`).
+
+### Vista previa
+
+Muestra:
+
+- cuántos pendientes elegibles hay en total;
+- cuáles entran al próximo lote (máximo 8);
+- cuántos quedan para lotes siguientes;
+- cuáles requieren intervención manual;
+- los excluidos, con el conteo por motivo.
+
+Nada se consulta ni se descarga sin «Confirmar análisis documental». Cada lote
+termina por sí solo. Luego se puede revisar y confirmar el siguiente sin repetir
+la búsqueda; nunca se encadenan lotes automáticamente.
+
+### Prioridad (determinista)
+
+1. Abiertos que cierran en menos de 48 h.
+2. Diferidos antes, para que no queden indefinidamente detrás de los nuevos.
+3. El resto de abiertos.
+4. Los de vigencia por confirmar.
+
+Dentro de cada grupo se ordena por cierre más próximo y luego por la fecha de
+descubrimiento más antigua. Un proceso retomado conserva su fecha original de
+descubrimiento y nunca se trata como nuevo.
+
+Para el inventario, cada proceso parte de la corrida de descubrimiento más
+reciente que lo observó. Lo ya descargado o intentado no se vuelve a pedir.

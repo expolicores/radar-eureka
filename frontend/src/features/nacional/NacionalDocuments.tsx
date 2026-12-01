@@ -17,6 +17,8 @@ const reasonLabels: Record<string, string> = {
   secop1_requiere_adquisicion_asistida:
     "SECOP I: requiere adquisición asistida (inicio de sesión manual)",
   fuente_no_secop: "Fuente distinta de SECOP",
+  fuera_del_alcance_comercial: "Fuera del alcance comercial",
+  pendiente_antiguo_oculto: "Pendiente antiguo oculto por la limpieza (reversible)",
   lectura_parcial_sin_mas_documentos: "Lectura parcial sin documentos adicionales",
   analisis_pendiente_sin_plan: "Rector descargado, análisis pendiente",
 };
@@ -50,6 +52,7 @@ function ItemRow({ item }: { item: FlowItem }) {
       {when(item.deadline_at)}
       <div className="small">
         {item.object}
+        {item.previously_deferred ? " · diferido antes" : ""}
         {item.stage ? ` · ${stageLabels[item.stage]}` : ""}
         {item.reason ? ` · ${reasonLabels[item.reason] ?? item.reason}` : ""}
       </div>
@@ -74,6 +77,12 @@ function FlowResult({ flow }: { flow: FlowRecord }) {
           </li>
         ))}
       </ol>
+      {flow.status === "finalizada" && (
+        <p className="small">
+          Lote terminado. Los procesos que quedaron diferidos siguen pendientes: puede revisar el
+          siguiente lote con «Analizar documentos pendientes», sin repetir la búsqueda.
+        </p>
+      )}
       {flow.status === "detenida" && (
         <p role="alert" className="notice">
           El flujo se detuvo en «
@@ -99,7 +108,7 @@ function FlowResult({ flow }: { flow: FlowRecord }) {
 }
 
 /**
- * «Analizar documentos de los nuevos elegibles»: muestra el plan, comprueba la sesión cuando
+ * «Analizar documentos pendientes»: muestra el plan, comprueba la sesión cuando
  * hace falta inventario, pide confirmación y sigue el progreso. Nunca reintenta.
  */
 export function NacionalDocuments() {
@@ -154,7 +163,7 @@ export function NacionalDocuments() {
         disabled={active || readiness.isPending || start.isPending || dialog}
         onClick={open}
       >
-        {active ? "Análisis documental en curso…" : "Analizar documentos de los nuevos elegibles"}
+        {active ? "Análisis documental en curso…" : "Analizar documentos pendientes"}
       </button>
       {dialog && (
         <div className="card" role="dialog" aria-modal="true" aria-label="Análisis documental">
@@ -167,12 +176,17 @@ export function NacionalDocuments() {
           )}
           {plan && !readiness.data?.busy && (
             <>
-              <h2>Analizar documentos de los nuevos elegibles</h2>
+              <h2>Analizar documentos pendientes</h2>
+              <p aria-label="Resumen de pendientes">
+                {plan.counts.pending_eligible} pendientes elegibles · {plan.counts.next_batch} en el
+                próximo lote (máximo {plan.limits.processes}) · {plan.counts.deferred} quedan para
+                lotes siguientes · {plan.counts.manual} requieren intervención manual
+              </p>
               {plan.items.length === 0 ? (
-                <p>No hay procesos que puedan avanzar ahora.</p>
+                <p>No hay procesos que puedan avanzar automáticamente ahora.</p>
               ) : (
                 <>
-                  <p>Entran al análisis ({plan.items.length}):</p>
+                  <p>Próximo lote ({plan.items.length}):</p>
                   <ul>
                     {plan.items.map((item) => (
                       <ItemRow key={item.key} item={item} />
@@ -180,9 +194,39 @@ export function NacionalDocuments() {
                   </ul>
                 </>
               )}
-              {!!plan.excluded.length && (
+              {!!plan.deferred.length && (
                 <details>
-                  <summary>No entran ({plan.excluded.length})</summary>
+                  <summary>
+                    Diferidos por límite del lote ({plan.deferred.length}): siguen pendientes para
+                    el siguiente lote
+                  </summary>
+                  <ul>
+                    {plan.deferred.map((item) => (
+                      <ItemRow key={item.key} item={item} />
+                    ))}
+                  </ul>
+                </details>
+              )}
+              {!!plan.manual.length && (
+                <details>
+                  <summary>Requieren intervención manual ({plan.manual.length})</summary>
+                  <ul>
+                    {plan.manual.map((item) => (
+                      <ItemRow key={item.key} item={item} />
+                    ))}
+                  </ul>
+                </details>
+              )}
+              {!!plan.counts.excluded && (
+                <details>
+                  <summary>Excluidos ({plan.counts.excluded})</summary>
+                  <ul className="small">
+                    {Object.entries(plan.excluded_by_reason).map(([reason, count]) => (
+                      <li key={reason}>
+                        {reasonLabels[reason] ?? reason}: {count}
+                      </li>
+                    ))}
+                  </ul>
                   <ul>
                     {plan.excluded.map((item) => (
                       <ItemRow key={item.key} item={item} />

@@ -33,9 +33,22 @@ def record(number, *, source="secop2", hours=48, amount=5_000_000, **extra):
         "budget": {"status": "eligible", "amount_cop": amount},
         "human": dict(NO_HUMAN),
         "documents_status": "sin_inventario",
+        "pending_reason": "no_iniciado",
+        "view": "open",
+        "exclusion_reasons": [],
+        "first_seen_at": "2026-11-28T10:06-05:00",
+        "last_seen_run": "en01-new",
         "runs": [{"run": "en01-new", "scope": "discovery"}],
         **extra,
     }
+
+
+def plan_for(records, now=NOW):
+    return flows.build_plan({"records": records}, now)
+
+
+def keys(entries):
+    return [e["key"] for e in entries]
 
 
 def write_panel(root, records, run="en01-new"):
@@ -56,54 +69,142 @@ def test_plan_applies_budget_reviews_evidence_deadline_and_source_rules():
         record(4, human={**NO_HUMAN, "reviewed": True}),
         record(5, analysis={"finding": "uncertain"}, pending_reason=None),
         record(6, hours=3),
-        record(14852528, source="secop1"),
+        record(14852528, source="secop1", pending_reason="requiere_adquisicion_asistida"),
         record(
             8,
             inventory="complete",
+            pending_reason="rector_no_descargado",
             documents=[{"document_id": "9", "role": "primary", "extension": "pdf"}],
         ),
-        record(
-            9,
-            inventory="complete",
-            documents=[{"document_id": "10", "role": "primary", "size_blocked": True}],
-        ),
+        record(9, inventory="complete", pending_reason="bloqueado_por_tamano"),
+        record(10, view="excluded", exclusion_reasons=["filtro_comercial"]),
     ]
-    plan = flows.build_plan(
-        {
-            "records": records,
-            "latest_discovery": {"run": "en01-new", "new_candidates": [r["key"] for r in records]},
-        },
-        NOW,
-    )
-    reasons = {e["key"]: e["reason"] for e in plan["excluded"]}
+    plan = plan_for(records)
+    excluded = {e["key"]: e["reason"] for e in plan["excluded"]}
+    manual = {e["key"]: e["reason"] for e in plan["manual"]}
 
     assert [(i["key"], i["stage"]) for i in plan["items"]] == [
-        ("CO1.NTC.2", "inventario"),  # closest deadline first
+        ("CO1.NTC.2", "inventario"),  # urgent: closes within 48 h
         ("CO1.NTC.8", "rector"),
         ("CO1.NTC.1", "inventario"),
     ]
-    assert reasons["CO1.NTC.3"] == "cuantia_igual_o_superior_al_limite"
-    assert reasons["CO1.NTC.4"] == "revision_humana_registrada"
-    assert reasons["CO1.NTC.5"] == "evidencia_documental_ya_disponible"
-    assert reasons["CO1.NTC.6"] == "cierre_inminente"
-    assert reasons["secop1:26-13-14852528"] == "secop1_requiere_adquisicion_asistida"
-    assert reasons["CO1.NTC.9"] == "bloqueado_por_tamano"
+    assert excluded["CO1.NTC.3"] == "cuantia_igual_o_superior_al_limite"
+    assert excluded["CO1.NTC.4"] == "revision_humana_registrada"
+    assert excluded["CO1.NTC.6"] == "cierre_inminente"
+    assert excluded["CO1.NTC.10"] == "fuera_del_alcance_comercial"
+    assert manual["secop1:26-13-14852528"] == "requiere_adquisicion_asistida"
+    assert manual["CO1.NTC.9"] == "bloqueado_por_tamano"
+    # Already analysed: never planned again (no new download).
+    assert "CO1.NTC.5" not in keys(plan["items"] + plan["deferred"] + plan["manual"])
     assert plan["needs_session"] is True
     assert plan["limits"]["retries"] == 0
 
 
-def test_plan_is_bounded_and_marks_the_operational_limit():
-    records = [record(n, hours=24 + n) for n in range(1, 12)]
-    plan = flows.build_plan(
-        {
-            "records": records,
-            "latest_discovery": {"run": "en01-new", "new_candidates": [r["key"] for r in records]},
-        },
-        NOW,
-    )
+def test_twelve_eligible_give_a_batch_of_eight_and_keep_four_deferred():
+    records = [record(n, hours=72 + n) for n in range(1, 13)]
+    plan = plan_for(records)
 
-    assert len(plan["items"]) == flows.MAX_PROCESSES
-    assert {e["reason"] for e in plan["excluded"]} == {"limite_operativo_del_lote"}
+    assert len(plan["items"]) == flows.MAX_PROCESSES == 8
+    assert keys(plan["deferred"]) == [f"CO1.NTC.{n}" for n in range(9, 13)]
+    assert {e["reason"] for e in plan["deferred"]} == {"limite_operativo_del_lote"}
+    assert plan["counts"] == {
+        "pending_eligible": 12,
+        "automatic": 12,
+        "next_batch": 8,
+        "deferred": 4,
+        "manual": 0,
+        "excluded": 0,
+    }
+
+
+def test_after_a_batch_the_four_deferred_lead_the_next_preview():
+    first = [record(n, hours=72 + n) for n in range(1, 13)]
+    # The first batch was analysed; the four left out were recorded as deferred.
+    after = [
+        {**r, "pending_reason": None, "analysis": {"finding": "uncertain"}} for r in first[:8]
+    ] + [
+        {
+            **r,
+            "pending_reason": "diferido_por_limite_del_lote",
+            "deferred_by_lot": "lote_documental:x",
+        }
+        for r in first[8:]
+    ]
+    plan = plan_for(after)
+
+    assert keys(plan["items"]) == [f"CO1.NTC.{n}" for n in range(9, 13)]
+    assert all(i["previously_deferred"] for i in plan["items"])
+    assert plan["deferred"] == []
+
+
+def test_previously_deferred_go_before_new_processes_but_not_before_urgent_ones():
+    deferred_old = [
+        record(
+            n,
+            hours=120,
+            deferred_by_lot="lote_de_inventario:en01-old",
+            first_seen_at="2026-11-26T09:00-05:00",
+        )
+        for n in range(1, 4)
+    ]
+    new = [record(n, hours=80) for n in range(10, 17)]
+    urgent = [record(20, hours=30)]
+    plan = plan_for(deferred_old + new + urgent)
+
+    assert keys(plan["items"])[:4] == ["CO1.NTC.20", "CO1.NTC.1", "CO1.NTC.2", "CO1.NTC.3"]
+    assert len(plan["items"]) == 8
+    assert len(plan["deferred"]) == 3  # new processes wait for the next batch
+
+
+def test_a_new_search_does_not_drop_the_deferred():
+    deferred = [
+        record(
+            n,
+            hours=100,
+            pending_reason="diferido_por_limite_del_lote",
+            deferred_by_lot="lote_de_inventario:en01-old",
+            last_seen_run="en01-old",
+        )
+        for n in range(1, 3)
+    ]
+    # A later discovery run brought ten new processes.
+    newer = [record(n, hours=90, last_seen_run="en01-newer") for n in range(10, 20)]
+    plan = plan_for(deferred + newer)
+
+    assert {"CO1.NTC.1", "CO1.NTC.2"} <= set(keys(plan["items"]))
+    sources = {i["key"]: i["source_run"] for i in plan["items"]}
+    assert sources["CO1.NTC.1"] == "en01-old"  # inventory plans start from its own run
+
+
+def test_old_pendings_hidden_by_the_cleanup_and_over_budget_never_come_back():
+    hidden = record(
+        30,
+        hours=100,
+        group="not_analyzed",
+        first_seen_basis="corrida_de_descubrimiento",
+        first_seen_at="2026-11-24T10:00-05:00",
+    )
+    over = record(31, budget={"status": "over_limit", "amount_cop": 45_000_000})
+    unknown = record(32, budget={"status": "unknown", "amount_cop": None})
+    plan = plan_for([hidden, over, unknown])
+    excluded = {e["key"]: e["reason"] for e in plan["excluded"]}
+
+    assert excluded["CO1.NTC.30"] == "pendiente_antiguo_oculto"
+    assert excluded["CO1.NTC.31"] == "cuantia_igual_o_superior_al_limite"
+    assert keys(plan["items"]) == ["CO1.NTC.32"]  # unknown budget: still to verify
+
+
+def test_reviewed_processes_leave_the_pending_work():
+    reviewed = record(
+        1,
+        human={**NO_HUMAN, "reviewed": True, "experience": "x"},
+        pending_reason="diferido_por_limite_del_lote",
+        deferred_by_lot="y",
+    )
+    plan = plan_for([reviewed])
+
+    assert plan["items"] == []
+    assert plan["excluded"][0]["reason"] == "revision_humana_registrada"
 
 
 class FakeExecutor:

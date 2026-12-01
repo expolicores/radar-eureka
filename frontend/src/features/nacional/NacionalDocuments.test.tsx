@@ -33,14 +33,18 @@ const plan = {
       stage: "inventario",
     },
   ],
-  excluded: [
+  deferred: [],
+  manual: [
     {
       key: "secop1:26-13-14852528",
       entity_name: "OCAMONTE",
       amount_cop: 20804082,
-      reason: "secop1_requiere_adquisicion_asistida",
+      reason: "requiere_adquisicion_asistida",
     },
   ],
+  excluded: [],
+  counts: { pending_eligible: 2, automatic: 1, next_batch: 1, deferred: 0, manual: 1, excluded: 0 },
+  excluded_by_reason: {},
   limits,
   needs_session: true,
   plan_sha256: "h",
@@ -89,12 +93,12 @@ it("shows the plan with included and excluded processes before anything runs", a
   renderWithProviders(<NacionalDocuments />);
 
   await userEvent.click(
-    await screen.findByRole("button", { name: "Analizar documentos de los nuevos elegibles" }),
+    await screen.findByRole("button", { name: "Analizar documentos pendientes" }),
   );
 
   expect(await screen.findByText(/CO1.NTC.11283826/)).toBeInTheDocument();
   expect(screen.getByText(/Inventario → rector → análisis/)).toBeInTheDocument();
-  expect(screen.getByText(/SECOP I: requiere adquisición asistida/)).toBeInTheDocument();
+  expect(screen.getByText(/Requiere adquisición asistida \(SECOP I\)/)).toBeInTheDocument();
   expect(screen.getByText(/sin reintentos/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
   expect(posts(fetchMock, "/documents/start")).toHaveLength(0);
@@ -117,7 +121,7 @@ it("blocks the flow when the inventory needs a session that is not ready", async
   renderWithProviders(<NacionalDocuments />);
 
   await userEvent.click(
-    await screen.findByRole("button", { name: "Analizar documentos de los nuevos elegibles" }),
+    await screen.findByRole("button", { name: "Analizar documentos pendientes" }),
   );
 
   expect(await screen.findByText(/El inventario necesita la sesión lista/)).toBeInTheDocument();
@@ -158,7 +162,7 @@ it("a double click starts a single flow and sends only the confirmation id", asy
   renderWithProviders(<NacionalDocuments />);
 
   await userEvent.click(
-    await screen.findByRole("button", { name: "Analizar documentos de los nuevos elegibles" }),
+    await screen.findByRole("button", { name: "Analizar documentos pendientes" }),
   );
   await userEvent.dblClick(
     await screen.findByRole("button", { name: "Confirmar análisis documental" }),
@@ -208,7 +212,7 @@ it("a stopped flow keeps its result, names the failed step and never retries", a
   expect(await screen.findByText("Detenido")).toBeInTheDocument();
   expect(screen.getByRole("alert")).toHaveTextContent(/Descargar documentos rectores/);
   expect(screen.getByRole("alert")).toHaveTextContent(/no se reintenta automáticamente/);
-  expect(screen.getByText(/Documento inaccesible/)).toBeInTheDocument();
+  expect(screen.getByText(/Acceso documental fallido/)).toBeInTheDocument();
 });
 
 it("the panel reloads when an observed flow finishes", async () => {
@@ -238,4 +242,55 @@ it("the panel reloads when an observed flow finishes", async () => {
 
   expect(await screen.findByText("Finalizado", {}, { timeout: 5000 })).toBeInTheDocument();
   await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ["nacional"] }));
+});
+
+it("summarizes pending work: next batch, deferred for later lots, manual and excluded", async () => {
+  const twelve = Array.from({ length: 12 }, (_, i) => ({
+    key: `CO1.NTC.${100 + i}`,
+    entity_name: `Entidad ${i}`,
+    amount_cop: 5000000,
+    deadline_at: "2026-12-04T15:00:00-05:00",
+    object: "Papelería",
+    stage: "inventario",
+    previously_deferred: i < 2,
+  }));
+  const queued = {
+    ...plan,
+    items: twelve.slice(0, 8),
+    deferred: twelve.slice(8).map((item) => ({ ...item, reason: "limite_operativo_del_lote" })),
+    excluded: [
+      {
+        key: "CO1.NTC.11292703",
+        entity_name: "CONCEJO DE COCORNA",
+        reason: "revision_humana_registrada",
+      },
+    ],
+    counts: {
+      pending_eligible: 13,
+      automatic: 12,
+      next_batch: 8,
+      deferred: 4,
+      manual: 1,
+      excluded: 444,
+    },
+    excluded_by_reason: { cuantia_igual_o_superior_al_limite: 443, revision_humana_registrada: 1 },
+  };
+  mockApi((path) => {
+    if (path === "/api/nacional/documents/status") return { body: { active: false, flow: null } };
+    if (path === "/api/nacional/documents/readiness") return { body: { ...ready, plan: queued } };
+    return undefined;
+  });
+  renderWithProviders(<NacionalDocuments />);
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Analizar documentos pendientes" }),
+  );
+
+  expect(await screen.findByLabelText("Resumen de pendientes")).toHaveTextContent(
+    "13 pendientes elegibles · 8 en el próximo lote (máximo 8) · 4 quedan para lotes siguientes · 1 requieren intervención manual",
+  );
+  expect(screen.getByText(/Diferidos por límite del lote \(4\)/)).toBeInTheDocument();
+  expect(screen.getAllByText(/diferido antes/)).toHaveLength(2);
+  expect(screen.getByText(/Cuantía igual o superior al límite: 443/)).toBeInTheDocument();
+  expect(screen.getAllByText(/Ya tiene revisión humana/)).toHaveLength(2); // count + row
 });

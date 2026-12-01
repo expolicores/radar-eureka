@@ -216,6 +216,10 @@ export type RunRecord = {
 
 export type FlowItem = {
   key: string;
+  source?: string;
+  pending_reason?: string | null;
+  previously_deferred?: boolean;
+  source_run?: string;
   entity_name?: string;
   object?: string;
   department?: string;
@@ -228,9 +232,19 @@ export type FlowItem = {
 };
 
 export type FlowPlan = {
-  source_run: string | null;
   items: FlowItem[];
+  deferred: FlowItem[];
+  manual: FlowItem[];
   excluded: FlowItem[];
+  counts: {
+    pending_eligible: number;
+    automatic: number;
+    next_batch: number;
+    deferred: number;
+    manual: number;
+    excluded: number;
+  };
+  excluded_by_reason: Record<string, number>;
   limits: Record<string, number>;
   needs_session: boolean;
   plan_sha256: string;

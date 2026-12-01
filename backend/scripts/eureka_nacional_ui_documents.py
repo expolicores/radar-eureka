@@ -31,6 +31,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -42,7 +43,7 @@ import eureka_nacional_ui_run as ui_run
 from eureka_nacional_budget import OVER_LIMIT
 from licitaciones_freshness import BOGOTA
 
-FLOWS_DIR = "ui_document_flows"
+FLOWS_DIR = panel_module.FLOWS_DIR
 MAX_PROCESSES = 8
 MIN_LEAD = timedelta(hours=6)
 CONFIRMATION_SECONDS = 600
@@ -81,79 +82,153 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+# Pending reasons that need a person (never retried automatically) and those the flow can
+# advance with the existing commands.
+MANUAL_REASONS = {
+    "requiere_adquisicion_asistida",
+    "bloqueado_por_tamano",
+    "inventario_incompleto",
+    "inventario_fallido",
+    "documento_inaccesible",
+    "sin_rector_identificado",
+    "analisis_pendiente",
+    "lectura_parcial",
+}
+AUTOMATIC_REASONS = {"no_iniciado", "diferido_por_limite_del_lote", "rector_no_descargado"}
+URGENT = timedelta(hours=48)
+# Reasons that cover hundreds of stored records: counted, not listed in the preview.
+BULK_REASONS = {"cuantia_igual_o_superior_al_limite", "fuera_del_alcance_comercial"}
+OPERATIONAL_VIEWS = {"open", "validity_review"}
+
+
 def exclusion(record, now):
-    """Why a new process does not enter the flow, or None."""
+    """Why a pending process does not enter the document work, or None."""
     human = record.get("human") or {}
     deadline = panel_module.parse_deadline(record.get("deadline_at"))
     if (record.get("budget") or {}).get("status") == OVER_LIMIT:
         return "cuantia_igual_o_superior_al_limite"
+    if record.get("view") not in OPERATIONAL_VIEWS or record.get("exclusion_reasons"):
+        return "fuera_del_alcance_comercial"
     if human.get("reviewed"):
         return "revision_humana_registrada"
     if record.get("analysis") and record.get("pending_reason") != "lectura_parcial":
         return "evidencia_documental_ya_disponible"
-    if record.get("validity") == "closed":
-        return "cerrado"
     if deadline is not None and deadline - now < MIN_LEAD:
         return "cierre_inminente"
-    if record.get("source") == "secop1":
-        return "secop1_requiere_adquisicion_asistida"
-    if record.get("source") != "secop2":
+    if record.get("source") not in {"secop1", "secop2"}:
         return "fuente_no_secop"
+    if hidden_old_pending(record):
+        return "pendiente_antiguo_oculto"
     return None
 
 
+def hidden_old_pending(record):
+    """The reversible cleanup of old document pendings stays in force here too."""
+    from eureka_nacional_api import hide_old_document_pending
+
+    return hide_old_document_pending(record, record.get("view"), True)
+
+
 def stage(record):
-    """Next step a SECOP II process needs, or (None, reason it cannot advance)."""
-    if record.get("analysis"):
-        return None, "lectura_parcial_sin_mas_documentos"
+    """Next automatic step, or (None, reason a person must act)."""
+    reason = record.get("pending_reason")
+    if reason in MANUAL_REASONS or record.get("source") == "secop1":
+        return None, reason if reason in MANUAL_REASONS else "requiere_adquisicion_asistida"
     if record.get("inventory") != "complete":
         return "inventario", None
-    doc, reason = next_lot.governing_candidate(record)
+    doc, why = next_lot.governing_candidate(record)
     if doc is not None:
         return "rector", None
-    if reason == "rector_ya_descargado":
-        return None, "analisis_pendiente_sin_plan"
     return None, {
+        "rector_ya_descargado": "analisis_pendiente",
         "intento_ya_consumido": "documento_inaccesible",
-        "bloqueado_por_tamano": "bloqueado_por_tamano",
-        "sin_rector_identificado": "sin_rector_identificado",
-    }.get(reason, reason)
+    }.get(why, why)
 
 
-def order(record):
-    deadline = record.get("deadline_at") or "9999"
-    return (record.get("validity") != "open", deadline, record["key"])
+def priority(record, now):
+    """Deterministic order: urgent (closing within 48 h) first, then previously deferred
+    processes so they never stay behind new ones, then the rest; inside each tier closest
+    deadline, then earliest discovery."""
+    deadline = panel_module.parse_deadline(record.get("deadline_at"))
+    if record.get("validity") != "open" or deadline is None:
+        tier = 3
+    elif deadline - now < URGENT:
+        tier = 0
+    elif record.get("deferred_by_lot"):
+        tier = 1
+    else:
+        tier = 2
+    return (
+        tier,
+        record.get("deadline_at") or "9999",
+        record.get("first_seen_at") or "",
+        record["key"],
+    )
+
+
+def source_run(record):
+    """Latest discovery run that observed the process (inventory plans start from it)."""
+    return record.get("last_seen_run") or record.get("first_seen_run")
+
+
+def summary(record, **extra):
+    return {
+        "key": record["key"],
+        "source": record.get("source"),
+        "entity_name": record.get("entity_name"),
+        "object": (record.get("object") or "")[:160],
+        "department": record.get("department"),
+        "amount_cop": (record.get("budget") or {}).get("amount_cop"),
+        "budget_status": (record.get("budget") or {}).get("status"),
+        "deadline_at": record.get("deadline_at"),
+        "validity": record.get("validity"),
+        "first_seen_at": record.get("first_seen_at"),
+        "pending_reason": record.get("pending_reason"),
+        "previously_deferred": bool(record.get("deferred_by_lot")),
+        **extra,
+    }
 
 
 def build_plan(panel, now):
-    latest = panel.get("latest_discovery") or {}
-    keys = set(latest.get("new_candidates") or [])
-    records = sorted((r for r in panel["records"] if r["key"] in keys), key=order)
-    included, excluded = [], []
-    for record in records:
-        summary = {
-            "key": record["key"],
-            "entity_name": record.get("entity_name"),
-            "object": (record.get("object") or "")[:160],
-            "department": record.get("department"),
-            "amount_cop": (record.get("budget") or {}).get("amount_cop"),
-            "deadline_at": record.get("deadline_at"),
-            "validity": record.get("validity"),
-            "documents_status": record.get("documents_status"),
-        }
+    """Every eligible document pending, not only the latest run's new processes."""
+    pending = [
+        r
+        for r in panel.get("records", [])
+        if r.get("pending_reason") and r.get("validity") != "closed"
+    ]
+    candidates, manual, excluded = [], [], []
+    for record in sorted(pending, key=lambda r: priority(r, now)):
         reason = exclusion(record, now)
-        if reason is None:
-            step, reason = stage(record)
-            if step is not None and len(included) >= MAX_PROCESSES:
-                reason = "limite_operativo_del_lote"
-            elif step is not None:
-                included.append({**summary, "stage": step})
-                continue
-        excluded.append({**summary, "reason": reason})
+        if reason is not None:
+            excluded.append(summary(record, reason=reason))
+            continue
+        step, why = stage(record)
+        if step is None:
+            manual.append(summary(record, reason=why))
+        else:
+            candidates.append((record, step))
+    items = [
+        summary(record, stage=step, source_run=source_run(record))
+        for record, step in candidates[:MAX_PROCESSES]
+    ]
+    deferred = [
+        summary(record, stage=step, reason="limite_operativo_del_lote")
+        for record, step in candidates[MAX_PROCESSES:]
+    ]
     plan = {
-        "source_run": latest.get("run"),
-        "items": included,
+        "items": items,
+        "deferred": deferred,
+        "manual": manual,
         "excluded": excluded,
+        "counts": {
+            "pending_eligible": len(candidates) + len(manual),
+            "automatic": len(candidates),
+            "next_batch": len(items),
+            "deferred": len(deferred),
+            "manual": len(manual),
+            "excluded": len(excluded),
+        },
+        "excluded_by_reason": dict(sorted(Counter(e["reason"] for e in excluded).items())),
         "limits": {
             "processes": MAX_PROCESSES,
             "inventory_credits": inventory_batch.CREDIT_LIMIT,
@@ -166,11 +241,9 @@ def build_plan(panel, now):
             "ocr_run_seconds": 360,
             "retries": 0,
         },
-        "needs_session": any(i["stage"] == "inventario" for i in included),
+        "needs_session": any(i["stage"] == "inventario" for i in items),
     }
-    plan["plan_sha256"] = digest(
-        {"run": plan["source_run"], "items": [(i["key"], i["stage"]) for i in included]}
-    )
+    plan["plan_sha256"] = digest([(i["key"], i["stage"], i.get("source_run")) for i in items])
     return plan
 
 
@@ -222,7 +295,11 @@ class DocumentFlow:
 
     def readiness(self):
         plan = self.plan()
-        payload = {"plan": plan, "busy": self._busy(), "ready": False, "checks": []}
+        public = {
+            **plan,
+            "excluded": [e for e in plan["excluded"] if e["reason"] not in BULK_REASONS],
+        }
+        payload = {"plan": public, "busy": self._busy(), "ready": False, "checks": []}
         if payload["busy"] or not plan["items"]:
             return payload
         if plan["needs_session"]:
@@ -297,11 +374,14 @@ class DocumentFlow:
 
     def _run(self, record):
         plan = record["plan"]
-        source = plan["source_run"]
         suffix = "ui" + record["flow_id"][2:8] + record["flow_id"][9:13]
         try:
-            inventory = [i["key"] for i in plan["items"] if i["stage"] == "inventario"]
-            if inventory:
+            groups = {}
+            for item in plan["items"]:
+                if item["stage"] == "inventario":
+                    groups.setdefault(item["source_run"], []).append(item["key"])
+            inventory_runs = []
+            for index, (source, keys) in enumerate(sorted(groups.items())):
                 days = self._recent_days(source)
                 if not (self.root / source / f"window_reevaluation_{days}d.json").is_file():
                     self._step(
@@ -311,7 +391,8 @@ class DocumentFlow:
                             "eureka_nacional_window_reevaluation.py", source, "--recent-days", days
                         ),
                     )
-                identities = [a for key in inventory for a in ("--identity", key)]
+                group_suffix = f"{suffix}i{index}"
+                identities = [a for key in keys for a in ("--identity", key)]
                 self._step(
                     record,
                     "inventario_plan",
@@ -323,10 +404,10 @@ class DocumentFlow:
                         days,
                         *identities,
                         "--suffix",
-                        suffix,
+                        group_suffix,
                     ),
                 )
-                target = f"{inventory_batch.PREFIX}{source[5:]}_{suffix}"
+                target = f"{inventory_batch.PREFIX}{source[5:]}_{group_suffix}"
                 expected = panel_module.read_json(
                     self.root / target / inventory_batch.PLAN_FILE, {}
                 )["batch_sha256"]
@@ -346,7 +427,9 @@ class DocumentFlow:
                         expected,
                     ),
                 )
-                record["inventory_run"] = target
+                inventory_runs.append(target)
+            if inventory_runs:
+                record["inventory_runs"] = inventory_runs
                 self._step(record, "panel", action=self._refresh_detail)
             documents = self._governing_lots(plan)
             record["document_lots"] = [

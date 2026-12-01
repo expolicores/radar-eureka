@@ -1,15 +1,17 @@
 /** Motivos legibles; «no iniciado» nunca se confunde con un acceso fallido. */
 export const pendingLabels: Record<string, string> = {
-  no_iniciado: "Análisis no iniciado",
-  inventario_fallido: "Inventario fallido",
+  no_iniciado: "Pendiente — aún no iniciado",
+  diferido_por_limite_del_lote: "Diferido por límite del lote",
+  requiere_adquisicion_asistida: "Requiere adquisición asistida (SECOP I)",
+  inventario_fallido: "Acceso documental fallido (inventario)",
   inventario_incompleto: "Inventario incompleto",
   rector_no_descargado: "Rector identificado, aún no descargado",
-  documento_inaccesible: "Documento inaccesible",
+  documento_inaccesible: "Acceso documental fallido",
   bloqueado_por_tamano: "Bloqueado por tamaño",
   sin_rector_identificado: "Sin documento rector identificado",
   analisis_pendiente: "Rector descargado, análisis pendiente",
   lectura_parcial: "Lectura parcial del rector",
-  limite_operativo_del_lote: "Límite operativo del lote alcanzado",
+  limite_operativo_del_lote: "Diferido por límite del lote",
 };
 
 export const exclusionLabels: Record<string, string> = {
