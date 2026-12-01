@@ -33,6 +33,11 @@ MESSAGES = {
     "ocr_truncated": "OCR limitado a 20 páginas.",
     "suspicious_fact": "Hay hechos documentales que requieren revisión humana.",
     "missing_documents": "Faltan documentos requeridos.",
+    "secop1_verified_binary_unavailable": (
+        "Documento SECOP I inventariado sin binario verificado local; no se descarga en vivo."
+    ),
+    "secop1_inventory_issues": "Inventario SECOP I con filas no interpretables; revisar.",
+    "consolidation_conflict": "Los documentos contienen valores en conflicto; revisión humana.",
 }
 DISCARD_CODES = {
     "outside_local_scope",

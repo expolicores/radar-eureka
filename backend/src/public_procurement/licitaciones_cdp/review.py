@@ -10,6 +10,7 @@ REVIEW_FLAGS = {
     "partial_document_coverage": "partial_document_coverage",
     "missing_documents": "missing_documents",
     "document_download_failed": "document_download_failed",
+    "consolidation_conflict": "consolidation_conflict",
 }
 REASON_FLAGS = {reason: flag for flag, reason in REVIEW_FLAGS.items()}
 REASON_FLAGS.update(
