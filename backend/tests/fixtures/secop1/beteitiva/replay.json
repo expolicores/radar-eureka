@@ -1,0 +1,71 @@
+{
+  "cutoff": "2026-11-27T00:11:39.761405-05:00",
+  "format": "secop1-replay/v1",
+  "inventories": {
+    "26-13-14851414": [
+      {
+        "displayed_size": "345 KB",
+        "document_id": "secop1:26-13-14851414:b1bf5d833512eeaa590b81b723064f29aeb83a7813b929c57f4579772751acd4",
+        "extension": "pdf",
+        "name": "CDP",
+        "relative_path": "/2020/2020Q2/2026/DA/21509215/26-13-14851414/DA_PROCESO_26-13-14851414_21509215_140899268.pdf"
+      },
+      {
+        "displayed_size": "402 KB",
+        "document_id": "secop1:26-13-14851414:6726c14c703be65fe38c08e6bfe199188f4c6397264548cb67d4b67822a2b4bf",
+        "extension": "pdf",
+        "name": "ANALISIS DEL SECTOR",
+        "relative_path": "/2020/2020Q2/2026/DA/21509215/26-13-14851414/DA_PROCESO_26-13-14851414_21509215_140899270.pdf"
+      },
+      {
+        "displayed_size": "250 KB",
+        "document_id": "secop1:26-13-14851414:8d5c9bbb0a84e00326e826cd3def37a82723c59c17479377bf8092424aa06d3b",
+        "extension": "pdf",
+        "name": "ESTUDIOS PREVIOS",
+        "relative_path": "/2020/2020Q2/2026/DA/21509215/26-13-14851414/DA_PROCESO_26-13-14851414_21509215_140899271.pdf"
+      },
+      {
+        "displayed_size": "552 KB",
+        "document_id": "secop1:26-13-14851414:e9d4dc96e1460f2a0848d1eb7fd757051251ae70b433521d31797406ef0116c5",
+        "extension": "pdf",
+        "name": "Invitación",
+        "relative_path": "/2020/2020Q2/2026/INVMC/21509215/26-13-14851414/INVMC_PROCESO_26-13-14851414_21509215_140899274.pdf"
+      }
+    ]
+  },
+  "notes": [
+    "Inventario reconstruido desde el inventario normalizado de Nacional; el HTML original del proveedor no se conservó.",
+    "raw_source_reference.Link reconstruido desde la constancia (source_identity).",
+    "Campos comerciales/nacionales excluidos: solo contrato CandidateProcess."
+  ],
+  "processes": [
+    {
+      "amount": "3000000",
+      "codigo_proceso": "CMB-MC-004-2026",
+      "deadline_at": "2026-11-27T09:00:00-05:00",
+      "deadline_timezone": "America/Bogota",
+      "department": "Boyacá",
+      "entity_name": "BOYACÁ - CONCEJO MUNICIPIO DE BETÉITIVA",
+      "external_source": "licitaciones_info",
+      "id_contrato": "12351893",
+      "id_fuente_contract": "2",
+      "id_ultima_fase": null,
+      "key_config": "secopI",
+      "municipality": "Betéitiva",
+      "object": "SUMINISTRO DE UN EQUIPO DE COMPUTO PORTATIL PARA EL CONCEJO MUNICIPAL DE BETÉITIVA-BOYACÁ.",
+      "process_reference": "licitaciones_info:1130951:12351893",
+      "profile_id": "1130951",
+      "provider_status": "Convocado",
+      "published_at": "2026-11-24T21:32:00",
+      "raw_source_reference": {
+        "CodigoProceso": "CMB-MC-004-2026",
+        "Link": "https://www.contratos.gov.co/consultas/detalleProceso.do?numConstancia=26-13-14851414",
+        "idContrato": "12351893"
+      },
+      "reconstructed_fields": [
+        "raw_source_reference"
+      ]
+    }
+  ],
+  "source_run": "en01-uc9h1l8y"
+}

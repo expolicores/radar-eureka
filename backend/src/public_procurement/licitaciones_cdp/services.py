@@ -35,6 +35,42 @@ SESSION_HELP = (
 )
 
 
+INSUFFICIENT_DOCUMENT_FLAGS = (
+    "partial_document_coverage",
+    "ocr_truncated",
+    "extraction_failed",
+    "unsupported_format",
+    "document_download_failed",
+)
+
+
+def document_sufficiency(flags: dict[str, Any], quality: dict[str, Any]) -> str | None:
+    """Cobertura documental de la corrida actual; None si no hay documentos (ya metadata_only)."""
+    if quality.get("document_status") == "unavailable":
+        return None
+    coverage = quality.get("extraction_coverage") or {}
+    incomplete = any(flags.get(flag) is True for flag in INSUFFICIENT_DOCUMENT_FLAGS) or (
+        coverage.get("coverage_complete") is False
+    )
+    return "insufficient" if incomplete else "sufficient"
+
+
+def secop1_document_policy(settings: Settings, process: dict[str, Any]) -> bool:
+    """La política de suficiencia/conflicto aplica solo a SECOP I con el flag encendido."""
+    return bool(settings.eureka_secop1_documents_enabled) and (
+        process.get("provider_source") == "secop1"
+    )
+
+
+def secop1_source_options(settings: Settings) -> dict[str, Any]:
+    """Flag apagado: la fuente se construye exactamente como antes (sin opciones SECOP I)."""
+    if not settings.eureka_secop1_documents_enabled:
+        return {}
+    from public_procurement.documents.services import load_secop1_verified_catalog
+
+    return {"secop1_catalog": load_secop1_verified_catalog(settings)}
+
+
 def safe_json(value: Any) -> Any:
     return json.loads(json.dumps(value, default=str))
 
@@ -226,6 +262,14 @@ class LicitacionesInfoRunService:
             elif name == "document_download" and data.get("failed") and current_item is not None:
                 mark_manual(current_item, "document_download_failed")
                 issue(current_item, "document_download_failed", error=True)
+            elif name == "secop1_documents_pending" and current_item is not None:
+                # Falta de binario verificado = estado explícito, nunca ausencia de requisitos.
+                issue(current_item, "secop1_verified_binary_unavailable")
+                if data.get("available"):
+                    mark_manual(current_item, "partial_document_coverage")
+            elif name == "secop1_inventory_issues" and current_item is not None:
+                mark_manual(current_item, "partial_document_coverage")
+                issue(current_item, "secop1_inventory_issues")
             if current_item is not None:
                 self.repository.outcome(run["id"], safe_json(current_item), self.clock(), False)
             persist()
@@ -248,7 +292,9 @@ class LicitacionesInfoRunService:
                 on_started(run)
             try:
                 source_instance = (
-                    self.source_factory(event, profile_id=profile_id)
+                    self.source_factory(
+                        event, profile_id=profile_id, **secop1_source_options(self.settings)
+                    )
                     if self.source_factory is LicitacionesInfoSource
                     else self.source_factory(event)
                 )
@@ -371,6 +417,19 @@ class LicitacionesInfoRunService:
                                         flags.get("missing_documents", False)
                                         or details.quality.get("document_status") == "unavailable"
                                     )
+                                    # Política documental SECOP I (suficiencia y conflicto):
+                                    # solo con el flag encendido y solo para SECOP I.
+                                    # SECOP II y demás fuentes conservan la decisión de main.
+                                    secop1_policy = secop1_document_policy(self.settings, process)
+                                    sufficiency = None
+                                    if secop1_policy:
+                                        # Un conflicto documental siempre deja señal de revisión.
+                                        flags["consolidation_conflict"] = (
+                                            flags.get("consolidation_conflict", False)
+                                            or details.enrichment_status == "conflict"
+                                        )
+                                        # Suficiencia: solo evidencia de esta corrida.
+                                        sufficiency = document_sufficiency(flags, details.quality)
                                     flags = combine_document_reviews(
                                         flags,
                                         self.repository.document_review_history(
@@ -400,7 +459,9 @@ class LicitacionesInfoRunService:
                                         details.enrichment_status in ("consolidated", "conflict")
                                     )
                                     metrics["scored"] += int(details.score is not None)
-                                    decision = evaluate_source_alert(record, details, self.settings)
+                                    decision = evaluate_source_alert(
+                                        record, details, self.settings, sufficiency
+                                    )
                                     decision = replace(
                                         decision, review_required=decision.review_required or manual
                                     )
@@ -418,6 +479,11 @@ class LicitacionesInfoRunService:
                                                 "suspicious_fact",
                                                 "extraction_failed",
                                                 "document_download_failed",
+                                                *(
+                                                    ("consolidation_conflict",)
+                                                    if secop1_policy
+                                                    else ()
+                                                ),
                                             )
                                         },
                                     )

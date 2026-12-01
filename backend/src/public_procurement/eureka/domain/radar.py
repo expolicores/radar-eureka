@@ -241,14 +241,30 @@ def evaluate_alert(
     }
     confirmed = bool(confirmed_matches)
     unavailable = details.quality.get("document_status") == "unavailable"
+    # Suficiencia documental explícita (solo la declara quien evaluó la cobertura actual).
+    # Con documentos insuficientes, no confirmar no es evidencia negativa: sigue provisional.
+    sufficiency = details.quality.get("document_sufficiency")
+    insufficient = not unavailable and sufficiency == "insufficient"
+    incomplete = unavailable or insufficient
     commercial_metadata_matches = [
         match for match in candidate.matches if not match.get("discovery_only")
     ]
-    provisional = unavailable and not confirmed and bool(commercial_metadata_matches)
+    provisional = incomplete and not confirmed and bool(commercial_metadata_matches)
     snapshot["evidence_level"] = (
-        "metadata_only" if unavailable and not confirmed else "document_confirmed"
+        "metadata_only" if incomplete and not confirmed else "document_confirmed"
     )
     snapshot["document_status"] = "unavailable" if unavailable else "available"
+    if sufficiency in ("sufficient", "insufficient") and not unavailable:
+        snapshot["document_sufficiency"] = sufficiency
+    if insufficient:
+        reasons.append(
+            {
+                "code": "documents_insufficient",
+                "origin": "documents",
+                "value": "Cobertura documental incompleta; sin confirmación no hay evidencia "
+                "negativa. Revisión manual pendiente.",
+            }
+        )
     if provisional:
         snapshot["category"] = list(
             dict.fromkeys(match["category"] for match in commercial_metadata_matches)
@@ -267,7 +283,7 @@ def evaluate_alert(
         candidate.accepted and (confirmed or provisional) and not blocked,
         confirmed,
         priority,
-        review or unavailable,
+        review or incomplete,
         reasons,
         snapshot,
     )

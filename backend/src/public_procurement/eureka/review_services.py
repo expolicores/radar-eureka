@@ -23,6 +23,7 @@ REVIEW_MESSAGES = {
     "missing_documents": "Sin documentos disponibles; evaluación basada en metadata.",
     "metadata_only": "Sin documentos disponibles; evaluación basada en metadata.",
     "unknown_source": "Origen por verificar; metadata suficiente para revisión.",
+    "consolidation_conflict": "Los documentos contienen valores en conflicto; revisión humana.",
     "provider_status_deadline_conflict": (
         "El estado del proveedor contradice la fecha límite; prevalece el deadline."
     ),

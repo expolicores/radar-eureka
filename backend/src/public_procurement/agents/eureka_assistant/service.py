@@ -8,6 +8,8 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
+from public_procurement.shared import secop1
+
 from .foundry_client import FoundryClient
 from .policy import INVESTIGATION_POLICY, investigation_requested
 from .readiness import call_key, required_reads
@@ -65,7 +67,9 @@ def validate_call(name: str, arguments: str) -> dict[str, Any]:
     if "identity" in value and (
         not isinstance(value["identity"], str)
         or not re.fullmatch(
-            r"(?:secop:CO1\.(?:NTC|REQ)\.\d+|secop1:\d+-\d+-\d+|licitaciones_info:\d+:\d+)",
+            r"(?:secop:CO1\.(?:NTC|REQ)\.\d+|secop1:"
+            + secop1.CONSTANCIA_PATTERN
+            + r"|licitaciones_info:\d+:\d+)",
             value["identity"],
         )
     ):

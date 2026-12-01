@@ -45,6 +45,8 @@ def test_env_example_documents_exactly_the_settings_variables_when_compared() ->
             "EUREKA_METADATA_ALERT_EXCLUSIONS_PATH",
             "LOCAL_STORAGE_PATH",
             "LICITACIONES_PROFILE_ID",
+            "EUREKA_SECOP1_DOCUMENTS_ENABLED",
+            "SECOP1_VERIFIED_BINARIES_PATH",
             "APP_ENV",
             "LOG_LEVEL",
             "DOCUMENT_TIMEOUT_SECONDS",

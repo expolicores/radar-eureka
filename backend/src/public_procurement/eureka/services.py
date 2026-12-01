@@ -530,9 +530,17 @@ def source_review_decision(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def evaluate_source_alert(
-    record: Any, details: EurekaOpportunityDetails, settings: Settings
+    record: Any,
+    details: EurekaOpportunityDetails,
+    settings: Settings,
+    document_sufficiency: str | None = None,
 ) -> Any:
-    """Use the exact existing Eureka candidate and alert decisions."""
+    """Use the exact existing Eureka candidate and alert decisions.
+
+    ``document_sufficiency`` (sufficient/insufficient) la declara la fuente que evaluó la
+    cobertura documental de la corrida; sin ella la decisión es idéntica a la anterior.
+    """
+    from dataclasses import replace
     from datetime import timedelta
 
     from .domain.radar import candidate_decision, evaluate_alert
@@ -546,6 +554,10 @@ def evaluate_source_alert(
     candidate = candidate_decision(
         process, start, start + timedelta(days=1), (record.department or "",), config
     )
+    if document_sufficiency is not None:
+        details = replace(
+            details, quality={**details.quality, "document_sufficiency": document_sufficiency}
+        )
     return evaluate_alert(process, candidate, details, config, settings.eureka_preferred_budget_max)
 
 

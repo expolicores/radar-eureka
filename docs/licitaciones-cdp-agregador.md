@@ -23,7 +23,8 @@ universidad, otro_portal y unknown. Se conservan los identificadores y referenci
 raw del proveedor. `document_capable` es capacidad técnica, no elegibilidad.
 
 La estrategia documental validada sigue siendo el inventario del portal para
-SECOP II. SECOP I y otros orígenes sin estrategia verificada usan inventario vacío
+SECOP II. SECOP I (salvo con el flag de la sección siguiente) y otros orígenes sin
+estrategia verificada usan inventario vacío
 y **el mismo pipeline compartido**, que devuelve `documents_unavailable` y evalúa
 metadata-only. No se crean nuevos conectores documentales ni se prueban endpoints.
 La interfaz permite una capacidad explícita `licitaciones_inventory` verificada;
@@ -37,11 +38,87 @@ JSON inválido, universo genérico y filas insuficientes. El validador SECOP pre
 permanece disponible para diagnóstico interno; el comando del adapter utiliza
 la comprobación de agregador.
 
+## SECOP I documental (opt-in, apagado por defecto)
+
+`EUREKA_SECOP1_DOCUMENTS_ENABLED=false` conserva exactamente el comportamiento
+anterior: SECOP I queda en `metadata_only` sin ninguna solicitud documental.
+
+Con el flag encendido:
+
+1. La fuente marca a los procesos SECOP I con la capacidad explícita
+   `secop1_inventory` (no exige `idUltimaFase`, que SECOP I declara nulo).
+2. El inventario se lee del mismo endpoint del proveedor
+   (`/cliente/contratos/obtener-documentos-proceso`) con un parser propio de la
+   tabla SECOP I (`licitaciones_cdp/secop1_inventory.py`). Cada documento queda
+   como referencia normalizada: `secop1:<constancia>:<sha256(ruta)>`, dataset
+   `secop1-licinfo` y la ruta relativa publicada como `acquisition_reference`.
+   La ruta es un dato verificable, nunca una URL.
+3. Se aplica la misma selección existente (máximo 2 por nombre).
+4. **No hay descarga en vivo.** Solo pasan al pipeline los documentos con binario
+   verificado en el catálogo local `SECOP1_VERIFIED_BINARIES_PATH`. El adaptador
+   revalida identidad, ruta, SHA-256, tamaño y firma PDF antes de copiarlo al
+   almacenamiento existente; desde ahí siguen el mismo flujo
+   `document_version → extracción → OCR → hechos`.
+5. Un documento seleccionado sin binario verificado produce el aviso
+   `secop1_verified_binary_unavailable`: revisión por cobertura parcial si hay otros
+   documentos, o `missing_documents`/`metadata_only` si no hay ninguno. Filas de
+   inventario no interpretables producen `secop1_inventory_issues` y cobertura
+   parcial. La ausencia de binario nunca se interpreta como ausencia de requisitos.
+
+Catálogo local (`manifest.json` + binarios en `sha256/<aa>/<sha256>`):
+
+```json
+{
+  "format": "secop1-verified-binaries/v1",
+  "documents": [
+    {
+      "document_id": "secop1:<constancia>:<sha256 de la ruta>",
+      "constancia": "<constancia>",
+      "relative_path": "/…/<constancia>/INVMC_PROCESO_<constancia>_….pdf",
+      "sha256": "<sha256 del binario>",
+      "observed_size": 123456,
+      "content_type": "application/pdf",
+      "provenance": {"origin": "…", "receipt": "…"}
+    }
+  ]
+}
+```
+
+Un catálogo inconsistente se rechaza completo. Solo se admiten PDF.
+
+### Suficiencia documental (corrida CDP, cualquier origen)
+
+Cuando hay documentos, la corrida CDP declara la suficiencia de la evidencia **de la
+corrida actual** (no del historial) a `evaluate_source_alert`:
+
+- `insufficient` si hay `partial_document_coverage`, `ocr_truncated`, `extraction_failed`,
+  `unsupported_format`, `document_download_failed` o cobertura de extracción incompleta
+  (incluye `secop1_verified_binary_unavailable`, que marca cobertura parcial);
+- `sufficient` en otro caso. Hechos sospechosos o conflictos no son falta de cobertura.
+
+Sin confirmación comercial documental:
+
+- con evidencia `sufficient`, la alerta provisional por metadata puede desaparecer;
+- con evidencia `insufficient`, la falta de confirmación **no** es evidencia negativa. La
+  alerta conserva su naturaleza provisional (`evidence_level=metadata_only`, con
+  `document_status=available` y `document_sufficiency=insufficient`), se agrega la razón
+  `documents_insufficient` y se mantiene la revisión humana.
+
+Scoring, prioridad, coincidencias y reglas comerciales no cambian. Las rutas que no
+declaran suficiencia (Radar Socrata) conservan la decisión anterior.
+
+Una consolidación en `conflict` agrega siempre la señal de revisión
+`consolidation_conflict`, aunque no implique alerta comercial.
+
 ## Identidad exacta
 
 - SECOP II conserva la identidad NTC/REQ existente y el noticeUID exacto; nunca
   se transforma NTC en REQ.
-- SECOP I usa `secop1:<numConstancia>` cuando aparece en su URL oficial.
+- SECOP I usa `secop1:<numConstancia>` cuando aparece en su URL oficial. La
+  constancia se valida con un único formato, `NN-N{1,3}-N{1,14}` (p. ej.
+  `26-13-14824613`), definido en `public_procurement.shared.secop1` y usado por la
+  clasificación de fuente, la revisión y el asistente. Es la identidad estable:
+  `licitaciones_info:<perfil>:<id>` cambia con el perfil comercial y no la sustituye.
 - Si no existe identidad de origen comprobable, se usa el ID estable de contrato
   en el namespace `licitaciones_info:<perfil>:<id>`. No se deduplica por título,
   monto ni parecido entre referencias.
