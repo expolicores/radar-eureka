@@ -338,7 +338,13 @@ export type FlowStep = {
 
 export type FlowRecord = {
   flow_id: string;
-  status: "ejecutando" | "finalizada" | "detenida" | "pausada" | "cancelada";
+  status:
+    "ejecutando" | "finalizada" | "detenida" | "pausada" | "cancelada" | "detenida_por_solicitud";
+  /** Status written in the stored file when it predates `detenida_por_solicitud`. */
+  stored_status?: string;
+  stop_reason?: string;
+  completed_batches?: number[];
+  cancel_reason?: string;
   pause_reason?: string;
   cancel_requested_at?: string;
   stop_after_batch_requested_at?: string;

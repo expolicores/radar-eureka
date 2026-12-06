@@ -7,6 +7,8 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -172,6 +174,7 @@ def test_cancel_stops_between_steps_and_keeps_what_was_done(tmp_path, monkeypatc
     result = wait(flow)
 
     assert result["status"] == "cancelada"
+    assert result["cancel_reason"] == "interrupcion_del_operador"
     assert len(calls) == 1  # the running step finished; nothing else started
     assert result["unresolved"]["count"] == 10
     assert flow.cancel() == {"accepted": False, "reason": "sin_analisis_activo"}
@@ -267,3 +270,52 @@ def test_attached_files_are_validated_before_anything_is_written(tmp_path):
     assert flow.attach_manual("CO1.NTC.99", b"%PDF-1.4")["reason"] == "proceso_no_encontrado"
     assert fake.calls == []
     assert not list(root.glob("en01-target_*"))
+
+
+# ---------------------------------------------------------------- stored flows, as presented
+
+
+def stored_flow(tmp_path, **record):
+    flow, _fake, _root = flow_for(tmp_path, [], [])
+    base = {
+        "flow_id": "20261205T235849",
+        "status": "cancelada",
+        "started_at": "2026-12-05T23:58:49-05:00",
+        "finished_at": "2026-12-06T00:07:24-05:00",
+        "plan": {"items": []},
+        "steps": [{"name": "analisis", "status": "ok"}],
+        "batch_results": [{"batch": 1, "outcomes": []}],
+        "stop_after_batch_requested_at": "2026-12-05T23:59:00-05:00",
+    }
+    base.update(record)
+    flow.dir.mkdir(parents=True, exist_ok=True)
+    path = flow.dir / f"{base['flow_id']}.json"
+    path.write_text(json.dumps(base), encoding="utf-8")
+    return flow, path
+
+
+def test_an_earlier_requested_stop_after_a_complete_batch_is_shown_as_such(tmp_path):
+    flow, path = stored_flow(tmp_path)
+    before = path.read_bytes()
+
+    shown = flow.status()["flow"]
+
+    assert shown["status"] == "detenida_por_solicitud"
+    assert shown["stored_status"] == "cancelada"
+    assert shown["stop_reason"] == "solicitud_del_operador_tras_completar_el_lote"
+    assert shown["completed_batches"] == [1]
+    assert path.read_bytes() == before  # the stored record is never rewritten
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"cancel_requested_at": "2026-12-05T23:59:30-05:00"},  # interrupted by the operator
+        {"steps": [{"name": "analisis", "status": "fallido"}]},  # a step failed
+        {"batch_results": []},  # no batch was completed
+        {"stop_after_batch_requested_at": None},  # no stop was requested
+    ],
+)
+def test_interruptions_and_failures_are_never_shown_as_a_requested_stop(tmp_path, record):
+    flow, _ = stored_flow(tmp_path, **record)
+    assert flow.status()["flow"]["status"] == "cancelada"

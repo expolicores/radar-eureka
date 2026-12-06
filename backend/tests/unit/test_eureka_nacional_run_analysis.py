@@ -289,7 +289,11 @@ def test_stop_after_batch_finishes_the_first_batch_and_nothing_else(tmp_path, mo
     result = wait(flow)
 
     scripts = [s for s, _ in fake.calls]
-    assert result["status"] == "cancelada"
+    # A requested stop after a complete batch is not a failure nor an interruption.
+    assert result["status"] == "detenida_por_solicitud"
+    assert result["stop_reason"] == "solicitud_del_operador_tras_completar_el_lote"
+    assert result["completed_batches"] == [1]
+    assert "cancel_reason" not in result
     assert [b["batch"] for b in result["batch_results"]] == [1]
     assert "eureka_nacional_en01.py" not in scripts  # SECOP I inventory not started
     planned = [

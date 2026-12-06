@@ -211,7 +211,7 @@ it("a stopped flow keeps its result, names the failed step and never retries", a
   );
   renderWithProviders(<NacionalDocuments />);
 
-  expect(await screen.findByText("Detenido")).toBeInTheDocument();
+  expect(await screen.findByText("Detenido por un fallo")).toBeInTheDocument();
   expect(screen.getByRole("alert")).toHaveTextContent(/Descargar documentos rectores/);
   expect(screen.getByRole("alert")).toHaveTextContent(/no se reintenta automáticamente/);
   expect(screen.getByText(/Rector inaccesible: aporte el PDF/)).toBeInTheDocument();
@@ -504,7 +504,7 @@ it("a running flow can be cancelled and a finished one never hides what is unres
   await userEvent.click(screen.getByRole("button", { name: "Cancelar análisis" }));
 
   expect(
-    await screen.findByText("Cancelado por el operador", {}, { timeout: 5000 }),
+    await screen.findByText("Cancelado: análisis interrumpido", {}, { timeout: 5000 }),
   ).toBeInTheDocument();
   expect(posts(fetchMock, "/documents/cancel")).toHaveLength(1);
   const pending = screen.getByRole("note", { name: "Pendientes de la autorización" });
@@ -545,4 +545,40 @@ it("after «Buscar y analizar» the analysis of the run is presented for authori
     scope: "run",
   });
   expect(posts(fetchMock, "/documents/start")).toHaveLength(0);
+});
+
+it("a stop requested after a complete batch is shown as done, not as an error", async () => {
+  mockApi((path) =>
+    path === "/api/nacional/documents/status"
+      ? {
+          body: {
+            active: false,
+            flow: {
+              flow_id: "20261205T235849",
+              status: "detenida_por_solicitud",
+              stored_status: "cancelada",
+              stop_reason: "solicitud_del_operador_tras_completar_el_lote",
+              completed_batches: [1],
+              started_at: "2026-12-05T23:58:49-05:00",
+              finished_at: "2026-12-06T00:07:24-05:00",
+              stop_after_batch_requested_at: "2026-12-05T23:59:00-05:00",
+              plan: { ...plan, batches: 14 },
+              steps: [step("analisis", "Leer y clasificar", "ok")],
+              batch_results: [{ batch: 1, outcomes: [] }],
+              unresolved: { count: 100, by_reason: { no_iniciado: 86 } },
+            },
+          },
+        }
+      : undefined,
+  );
+  renderWithProviders(<NacionalDocuments />);
+
+  expect(
+    await screen.findByText("Detenido por su solicitud tras completar el lote"),
+  ).toBeInTheDocument();
+  const done = screen.getByRole("status");
+  expect(done).toHaveTextContent("tras completar el lote 1, sin fallos");
+  expect(screen.queryByText(/Cancelado/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Detenido por un fallo/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });

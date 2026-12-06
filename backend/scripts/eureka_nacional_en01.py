@@ -36,6 +36,7 @@ from eureka_nacional_experience import (
     document_priority,
     document_role,
     document_role_hint,
+    governing_template_cover,
 )
 from eureka_nacional_findings import assess_finding, load_human_reviews
 from eureka_nacional_procedure import offers_closed_by_status, procedure_nature
@@ -796,14 +797,7 @@ def extract_document(
         )
     else:
         cover = "\n".join(f.text for f in fragments if f.source_locator.get("page_number") == 1)
-    cover_role, cover_metadata = document_cover_metadata(cover)
-    if (
-        cover_role == "excluded"
-        or (cover_role and entry["role"] == "unknown")
-        or (cover_role == "support" and entry["role"] == "primary")
-    ):
-        entry.update(role=cover_role, role_source="cover", role_hint=None)
-    confirm_governing_by_content(entry, fragments)
+    cover_metadata = apply_document_role(entry, cover, fragments)
     if is_docx:
         docx_fragments = sum(
             f.source_locator.get("kind") in {"docx_paragraph", "docx_table_cell"} for f in fragments
@@ -845,6 +839,36 @@ def extract_document(
         extraction_seconds=detail["elapsed_seconds"],
         fragments=fragments,
     )
+
+
+def apply_document_role(entry, cover, fragments):
+    """Role of a read document from its name (already in ``entry``), its cover and its
+    content. Returns the cover metadata. Precedence is unchanged: excluded covers always
+    win, amendments keep their role, and a support cover («ESTUDIOS PREVIOS», «FORMATO …»)
+    demotes a document named as governing, except the quality-system header of one
+    numbered invitation, which only leaves it as a possible governing document that its
+    read content must confirm."""
+    cover_role, cover_metadata = document_cover_metadata(cover)
+    if (
+        entry.get("role_source") == "content_confirmed"
+        and entry["role"] == "primary"
+        and cover_role != "excluded"
+    ):
+        pass  # Already confirmed by its read content in an earlier reading pass.
+    elif (
+        cover_role == "support"
+        and entry["role"] in {"primary", "unknown"}
+        and governing_template_cover(cover)
+    ):
+        entry.update(role="unknown", role_hint="primary", role_source="cover_template")
+    elif (
+        cover_role == "excluded"
+        or (cover_role and entry["role"] == "unknown")
+        or (cover_role == "support" and entry["role"] == "primary")
+    ):
+        entry.update(role=cover_role, role_source="cover", role_hint=None)
+    confirm_governing_by_content(entry, fragments)
+    return cover_metadata
 
 
 def progressive_stop(classification, governing_pdf_pending):

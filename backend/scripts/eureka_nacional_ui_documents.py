@@ -565,7 +565,7 @@ class DocumentFlow:
     def _stop_point(self, record):
         """Batch boundary: honour «stop when the current batch is complete»."""
         if self.stop_after_batch and record["batch_results"]:
-            raise CancelledError()
+            raise StoppedAfterBatchError()
 
     def _step(self, record, name, argv=None, action=None, accept=(0,)):
         if self.cancel_requested:
@@ -626,8 +626,14 @@ class DocumentFlow:
                     self._stop_point(record)
                     self._secop1_inventory(record, plan, suffix)
             record["status"] = "finalizada"
+        except StoppedAfterBatchError:
+            record.update(
+                status="detenida_por_solicitud",
+                stop_reason="solicitud_del_operador_tras_completar_el_lote",
+                completed_batches=[b["batch"] for b in record["batch_results"]],
+            )
         except CancelledError:
-            record.update(status="cancelada")
+            record.update(status="cancelada", cancel_reason="interrupcion_del_operador")
         except PausedError as paused:
             record.update(status="pausada", pause_reason=paused.reason)
         except StepFailedError as failed:
@@ -1054,7 +1060,7 @@ class DocumentFlow:
                 return {"active": True, "flow": json.loads(json.dumps(self.active))}
         files = sorted(self.dir.glob("[0-9]*.json")) if self.dir.exists() else []
         last = panel_module.read_json(files[-1], None) if files else None
-        return {"active": False, "flow": last}
+        return {"active": False, "flow": presented(last)}
 
 
 class StepFailedError(Exception):
@@ -1065,6 +1071,39 @@ class StepFailedError(Exception):
 
 class CancelledError(Exception):
     """The operator cancelled: stop between steps, keep everything already recorded."""
+
+
+class StoppedAfterBatchError(Exception):
+    """The operator asked to stop once the current batch was complete, and it was."""
+
+
+def stopped_after_batch(record):
+    """Whether a stored record is the requested stop after a complete batch. Flows stored
+    before this status existed say «cancelada»; they are read, never rewritten."""
+    if record.get("status") == "detenida_por_solicitud":
+        return True
+    return (
+        record.get("status") == "cancelada"
+        and bool(record.get("stop_after_batch_requested_at"))
+        and not record.get("cancel_requested_at")
+        and bool(record.get("batch_results"))
+        and all(s.get("status") == "ok" for s in record.get("steps") or [])
+    )
+
+
+def presented(record):
+    """Copy of a flow record as the interface shows it (the stored file is untouched)."""
+    if not record or not stopped_after_batch(record):
+        return record
+    shown = dict(record)
+    shown.update(
+        status="detenida_por_solicitud",
+        stop_reason="solicitud_del_operador_tras_completar_el_lote",
+        completed_batches=[b["batch"] for b in record["batch_results"]],
+    )
+    if record.get("status") != shown["status"]:
+        shown["stored_status"] = record["status"]
+    return shown
 
 
 def receipt_reachable(root, run, key):

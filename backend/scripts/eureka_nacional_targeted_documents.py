@@ -470,6 +470,9 @@ def analyze(target, expected_sha256, *, runner, settings, budget):
                 document["stored_role"] = document.get("role")
             document["role"] = role
             document["role_hint"] = document_role_hint(document["name"], role)
+            # Cover and content are read again below; no earlier verdict is carried over.
+            document["role_source"] = "filename"
+            document.pop("role_evidence", None)
             key = f"{document['document_id']}:{document.get('extension')}"
             if document.get("extension") not in {"pdf", "docx"}:
                 document["validation_gap"] = "formato_no_procesable"

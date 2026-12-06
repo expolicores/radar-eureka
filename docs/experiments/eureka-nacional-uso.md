@@ -698,3 +698,27 @@ final, hasta 16 MiB en SECOP II y 10 MiB en SECOP I), se guarda por SHA-256 con
 
 Un rector ya descargado cuya lectura quedó parcial con la política anterior se
 **vuelve a leer** sin descargarlo.
+
+### 14.5 Papel documental de invitaciones con encabezado de plantilla (06-12)
+
+Algunas entidades imprimen en cada página el encabezado de su sistema de calidad, por ejemplo
+«FORMATO INVITACIÓN PÚBLICA SELECCIÓN DE MÍNIMA CUANTÍA · Código … Versión … Vigencia …». La
+regla de portada lo interpretaba como un formato (soporte) aunque el documento fuera la invitación
+rectora. Ahora, cuando ese encabezado aparece al inicio de una portada que nombra una invitación
+concreta («INVITACIÓN No. MC-…-2026»), el documento queda como **posible rector** y solo pasa a
+rector si su contenido leído lo confirma: «requisitos habilitantes» y condiciones de participación
+en al menos tres páginas. Se registran la página y la frase.
+
+- Un anexo en blanco con el mismo encabezado no se vuelve rector: queda como posible rector
+  pendiente de confirmar, no como soporte ni como rector.
+- Siguen sin cambios los estudios previos, los formatos de experiencia, «Formatos …» en plural,
+  las adendas (conservan su precedencia), los avisos y los documentos excluidos.
+- Las reglas de experiencia no cambiaron.
+
+### 14.6 Estado «Detenido por su solicitud tras completar el lote»
+
+«Detener al terminar el lote» termina con el estado `detenida_por_solicitud` y los lotes
+completados. «Cancelar análisis» interrumpe el lote en curso y queda como `cancelada`. Un fallo
+queda como `detenida`. Los registros anteriores a este estado no se reescriben: se presentan como
+detención solicitada solo si se pidió detener tras el lote, no hubo cancelación, se completó al
+menos un lote y ningún paso falló (`stored_status` conserva el valor guardado).

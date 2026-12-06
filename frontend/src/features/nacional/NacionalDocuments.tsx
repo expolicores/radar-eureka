@@ -63,8 +63,9 @@ const flowStatus: Record<FlowRecord["status"], [string, BadgeTone]> = {
   ejecutando: ["Ejecutando", "info"],
   pausada: ["Pausado: requiere su intervención", "review"],
   finalizada: ["Autorización completada", "good"],
-  detenida: ["Detenido", "critical"],
-  cancelada: ["Cancelado por el operador", "review"],
+  detenida: ["Detenido por un fallo", "critical"],
+  cancelada: ["Cancelado: análisis interrumpido", "review"],
+  detenida_por_solicitud: ["Detenido por su solicitud tras completar el lote", "good"],
 };
 
 const when = (value?: string | null) => (value ? formatBogotaNumericDateTime(value) : "—");
@@ -219,10 +220,18 @@ function FlowResult({ flow, active }: { flow: FlowRecord; active: boolean }) {
           </li>
         ))}
       </ol>
+      {flow.status === "detenida_por_solicitud" && (
+        <p role="status" className="small">
+          Detenido por su solicitud tras completar{" "}
+          {(flow.completed_batches?.length ?? 0) > 1 ? "los lotes" : "el lote"}{" "}
+          {(flow.completed_batches ?? []).join(", ")}, sin fallos. Lo pendiente no se inició; al
+          volver a confirmar se continúa sin repetir inventarios, descargas ni lecturas.
+        </p>
+      )}
       {flow.status === "cancelada" && (
         <p role="alert" className="notice">
-          Cancelado por el operador. Lo ya hecho quedó guardado; al volver a confirmar se continúa
-          con lo pendiente, sin repetir inventarios ni descargas.
+          Análisis cancelado antes de completar el lote en curso. Lo ya hecho quedó guardado; al
+          volver a confirmar se continúa con lo pendiente, sin repetir inventarios ni descargas.
         </p>
       )}
       {flow.manual_rejection && (

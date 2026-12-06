@@ -261,6 +261,13 @@ PARTICIPATION_CONTENT = re.compile(
     r"condiciones (?:generales )?(?:de|para)(?: la)? participacion|"
     r"presentacion de (?:la |las )?(?:ofertas?|propuestas?))\b"
 )
+HABILITATING_CONTENT = re.compile(r"\brequisitos? (?:minimos )?habilitantes?\b")
+# Entity quality-system header of a governing document and the concrete invitation it is.
+GOVERNING_TEMPLATE_HEADER = re.compile(r"^formato (?:de )?(?:invitacion|pliego)\b")
+PROCESS_INVITATION_ID = re.compile(
+    r"^invitacion (?:publica )?(?:n(?:o\.?|[°º])|numero)\s*(?:[a-z]+\.?\s+){0,4}\d+"
+)
+TEMPLATE_CONFIRMATION_PAGES = 3
 MANDATE_BASES = {
     "bidder_experience_mandate",
     "ocr_corroborated_bidder_mandate",
@@ -309,11 +316,56 @@ def document_role_hint(name, role):
     return None
 
 
+def governing_template_cover(first_page):
+    """Quality-system header of a governing document («FORMATO INVITACIÓN PÚBLICA …,
+    Código …») on a cover that names one concrete invitation («INVITACIÓN No. MC-…-2026»).
+
+    Only a hint: blank annexes reuse that header, so the document becomes a possible
+    governing document that its read content must confirm (never governing by the cover,
+    never support by the header alone)."""
+    titles = [document_title(line) for line in first_page.splitlines() if line.strip()][:12]
+    return any(GOVERNING_TEMPLATE_HEADER.match(t) for t in titles[:3]) and any(
+        PROCESS_INVITATION_ID.match(t) for t in titles
+    )
+
+
+def _confirm_template(entry, fragments):
+    pages, first = set(), None
+    for fragment in fragments:
+        text = " ".join(normalized(fragment.text).split())
+        page = fragment.source_locator.get("page_number")
+        if PARTICIPATION_CONTENT.search(text):
+            pages.add(page)
+        match = HABILITATING_CONTENT.search(text)
+        if match and first is None:
+            first = (page, match.group())
+    if first is None or len(pages) < TEMPLATE_CONFIRMATION_PAGES:
+        return False
+    entry.update(
+        role="primary",
+        role_hint=None,
+        role_source="content_confirmed",
+        role_evidence={
+            "page": first[0],
+            "phrase": first[1],
+            "cover": "governing_template",
+            "participation_pages": sorted(p for p in pages if p is not None),
+        },
+    )
+    return True
+
+
 def confirm_governing_by_content(entry, fragments):
     """Promote a hinted document to governing only when its read text sets habilitating
-    requirements or offer-submission conditions. Records the page and phrase found."""
+    requirements or offer-submission conditions. Records the page and phrase found.
+
+    A hint taken from a template cover needs a stronger reading: habilitating requirements
+    plus participation conditions on several pages (a blank annex may quote one phrase
+    such as «carta de presentación de la oferta», never a whole call)."""
     if entry.get("role") != "unknown" or entry.get("role_hint") != "primary":
         return False
+    if entry.get("role_source") == "cover_template":
+        return _confirm_template(entry, fragments)
     for fragment in fragments:
         match = PARTICIPATION_CONTENT.search(" ".join(normalized(fragment.text).split()))
         if match:
