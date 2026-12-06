@@ -2,7 +2,10 @@
 
 The browser never sends commands, paths or budgets: the server builds a fixed argument list
 for the validated national runner (``eureka_nacional_en01.py --exploratory --discovery-only``,
-3-day window, 18 pages, 30 credits, 360 s). Flow:
+3-day window read until its start; the 80-page ceiling only guards against a runaway loop).
+Modes: ``full`` (search, then the document analysis of the run is offered for authorization),
+``discovery`` (search only) and ``continue`` (next pages of the last search, same window, when
+its coverage stayed incomplete). Flow:
 
 1. ``readiness()`` runs the zero-credit readiness script; only when everything is ready it
    issues a single-use confirmation id bound to the fixed configuration (10 minutes).
@@ -35,22 +38,26 @@ from licitaciones_freshness import BOGOTA
 RUNS_DIR = "ui_runs"
 LOCK_FILE = "ui_run.lock"
 CONFIRMATION_SECONDS = 600
-HARD_STOP_SECONDS = 480
+HARD_STOP_SECONDS = 1080
 CONFIGURATION = {
     "scope": "nacional",
     "sources": ["SECOP I", "SECOP II"],
     "recent_days": 3,
-    "discovery_pages": 18,
-    "request_credits": 30,
-    "duration_seconds": 360,
+    "discovery_pages": 80,
+    "request_credits": 90,
+    "duration_seconds": 900,
     "mode": "discovery_only",
+    "stops_at": "inicio_de_la_ventana",
     "processes": 15,
 }
+MODES = {"full", "discovery", "continue"}
 SCRIPTS = Path(__file__).resolve().parent
 
 
-def runner_argv():
-    """Fixed command: the browser cannot influence it."""
+def runner_argv(continuation=None):
+    """Fixed command: the browser cannot influence it (a continuation names a stored run
+    validated by the server, never a browser value)."""
+    extra = ["--continue-discovery", continuation] if continuation else []
     return [
         sys.executable,
         str(SCRIPTS / "eureka_nacional_en01.py"),
@@ -63,6 +70,7 @@ def runner_argv():
         str(CONFIGURATION["discovery_pages"]),
         "--recent-days",
         str(CONFIGURATION["recent_days"]),
+        *extra,
     ]
 
 
@@ -111,21 +119,49 @@ class RunController:
             ],
         }
 
-    def readiness(self):
+    def continuable(self):
+        """Stored run whose window stayed partly uncovered, or None."""
+        last = self.status().get("run") or {}
+        coverage = last.get("coverage") or {}
+        if last.get("status") == "finalizada" and coverage.get("continuable"):
+            return last.get("output_run")
+        return None
+
+    def readiness(self, mode="full"):
+        mode = mode if mode in MODES else "full"
         busy = self.status().get("active")
+        configuration = {**CONFIGURATION, "intent": mode}
         if busy:
-            return {"ready": False, "busy": True, "checks": [], "configuration": CONFIGURATION}
+            return {"ready": False, "busy": True, "checks": [], "configuration": configuration}
+        continuation = None
+        if mode == "continue":
+            continuation = self.continuable()
+            if continuation is None:
+                return {
+                    "ready": False,
+                    "busy": False,
+                    "checks": [],
+                    "configuration": configuration,
+                    "reason": "sin_descubrimiento_para_continuar",
+                }
+            last = self.status()["run"]
+            configuration.update(
+                continuation_of=continuation,
+                start_page=(last.get("coverage") or {}).get("next_page"),
+                uncovered_hours=(last.get("coverage") or {}).get("uncovered_hours"),
+            )
         result = self.check()
         payload = {
             "ready": bool(result.get("ready")),
             "checks": result.get("checks", []),
-            "configuration": CONFIGURATION,
+            "configuration": configuration,
             "busy": False,
         }
         if payload["ready"]:
             token = secrets.token_urlsafe(18)
             with self.lock:
-                self.confirmations = {token: self.clock.time()}  # one pending at a time
+                # One pending at a time, bound to the mode and run it was shown for.
+                self.confirmations = {token: (self.clock.time(), mode, continuation)}
             payload["confirmation_id"] = token
             payload["confirmation_expires_seconds"] = CONFIRMATION_SECONDS
         return payload
@@ -133,10 +169,15 @@ class RunController:
     # ------------------------------------------------------------ start
 
     def start(self, confirmation_id):
+        # Read outside the lock (status() takes it); re-checked against the issued run below.
+        current = self.continuable()
         with self.lock:
             issued = self.confirmations.pop(str(confirmation_id or ""), None)
-            if issued is None or self.clock.time() - issued > CONFIRMATION_SECONDS:
+            if issued is None or self.clock.time() - issued[0] > CONFIRMATION_SECONDS:
                 return {"started": False, "reason": "confirmacion_invalida_o_vencida"}
+            _, mode, continuation = issued
+            if mode == "continue" and current != continuation:
+                return {"started": False, "reason": "el_descubrimiento_cambio"}
             lock = self._lock_path()
             # A lock left by a stopped service expires after the hard stop plus margin.
             stale = lock.exists() and time.time() - lock.stat().st_mtime > HARD_STOP_SECONDS + 120
@@ -155,8 +196,10 @@ class RunController:
                 "run_id": run_id,
                 "status": "preparando",
                 "started_at": now_iso(),
-                "configuration": CONFIGURATION,
+                "configuration": {**CONFIGURATION, "intent": mode},
                 "configuration_sha256": configuration_digest(),
+                "intent": mode,
+                "continuation_of": continuation,
                 "pages": [],
                 "notices_received": 0,
                 "known_before": sorted(self._known_keys()),
@@ -171,7 +214,7 @@ class RunController:
     def _monitor(self, record):
         try:
             process = self.spawn(
-                runner_argv(),
+                runner_argv(record.get("continuation_of")),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -262,6 +305,17 @@ class RunController:
 
     # ------------------------------------------------------------ helpers
 
+    def _recomputed_coverage(self, run_name):
+        """Coverage of an older stored run with the current rules (offline)."""
+        import eureka_nacional_en01 as runner
+
+        data = panel_module.read_json(self.root / run_name / "processes.json", {}) or {}
+        try:
+            cutoff = datetime.fromisoformat(data["cutoff"])
+            return runner.coverage_summary(data, cutoff, int(data.get("recent_days") or 3))
+        except (KeyError, TypeError, ValueError):
+            return None
+
     def _known_keys(self):
         panel = panel_module.read_json(self.root / panel_module.PANEL_DIR / "panel.json", {}) or {}
         return {r["key"] for r in panel.get("records", [])}
@@ -292,6 +346,11 @@ class RunController:
         last = panel_module.read_json(files[-1], None) if files else None
         if last and last.get("coverage"):
             # Computed from stored metadata only (no request).
+            if "uncovered_hours" not in last["coverage"] and last.get("output_run"):
+                last["coverage"] = self._recomputed_coverage(last["output_run"]) or last["coverage"]
+                last["window_covered"] = bool(
+                    last["coverage"].get("pagination_depth_reached_window_start")
+                )
             coverage = last["coverage"]
             last["freshness"] = freshness.assess(
                 coverage.get("newest_published_seen"),

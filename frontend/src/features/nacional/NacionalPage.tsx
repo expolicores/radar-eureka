@@ -314,6 +314,14 @@ function Detail({ identity }: { identity: string }) {
         {a?.primary_coverage?.map((c) => (
           <p key={c.document}>
             Rector leído: {c.document} · {c.seen} de {c.total} páginas
+            {c.pending_pages?.length ? (
+              <span className="small">
+                {" "}
+                · faltan las páginas {c.pending_pages.join(", ")}
+                {c.stop_reason ? ` (${readingStops[c.stop_reason] ?? c.stop_reason})` : ""}. La
+                falta de lectura nunca se toma como ausencia de exigencia.
+              </span>
+            ) : null}
           </p>
         ))}
         {a?.waivers?.map((w, i) => (
@@ -752,6 +760,15 @@ function List() {
     </section>
   );
 }
+
+const readingStops: Record<string, string> = {
+  document_ocr_budget: "tope de seguridad por documento",
+  run_ocr_budget: "tope de seguridad de la ejecución; se completa en una nueva lectura",
+  ocr_pass_failed: "falló el OCR de una página",
+  extraction_failed: "no se pudo extraer el texto",
+  explicit_requirement_found: "exigencia explícita encontrada",
+  pages_exhausted: "páginas sin texto legible",
+};
 
 export function NacionalPage() {
   const { identity } = useParams();

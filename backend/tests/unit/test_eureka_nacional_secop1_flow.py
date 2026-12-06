@@ -507,12 +507,13 @@ def test_index_located_pages_are_read_first_and_partial_coverage_stays_unresolve
     assert extractor.calls[0] == []  # native pass: no OCR budget
     assert extractor.calls[1] == [1, 2]  # scanned: the index is only known after OCR
     assert extractor.calls[2] == [20, 21]
-    # Still unresolved after 12 pages: one progressive extension inside the same document.
-    assert len(entry["ocr_pages"]) == 24
-    assert entry["ocr_policy"]["extensions"] == 1
-    assert entry["complete"] is False
-    assert len(entry["pending_pages"]) == 12
-    assert entry["ocr_stop_reason"] == "document_ocr_budget"
+    # Still unresolved after 12 pages: progressive extensions until the 36 pages are read
+    # (never abandoned at page 24 for an internal budget).
+    assert len(entry["ocr_pages"]) == 36
+    assert entry["ocr_policy"]["extensions"] == 2
+    assert entry["complete"] is True
+    assert entry["pending_pages"] == []
+    assert entry["ocr_stop_reason"] == "document_complete"
     outcome = flow.classify_experience([entry])
     assert outcome["status"] == "not_resolved"
 
@@ -563,16 +564,31 @@ def test_section_far_from_the_start_is_found_and_resolved():
     assert len(entry["ocr_pages"]) <= 12
 
 
-def test_extension_respects_the_run_reserve():
+def test_extension_stops_only_at_the_run_safety_limit_and_keeps_pending_pages():
     budget = flow.OcrBudget(pages=30, seconds=60)
     extractor = FakeExtractor({})
     entry = governing_entry()
 
     flow.extract_with_ocr_plan(extractor, None, None, None, None, entry, budget)
 
-    # 30 - 12 = 18 pages left: an extension would leave less than the reserve for others.
-    assert len(entry["ocr_pages"]) == 12
-    assert entry["ocr_policy"]["extensions"] == 0
+    # 12 + 12 read; 6 left cannot hold another extension: partial, with its pending pages.
+    assert len(entry["ocr_pages"]) == 24
+    assert entry["ocr_policy"]["extensions"] == 1
+    assert len(entry["pending_pages"]) == 12
+    assert entry["complete"] is False
+    assert entry["ocr_stop_reason"] == "document_ocr_budget"
+
+
+def test_a_document_longer_than_the_per_document_guard_stays_partial_with_reason():
+    extractor = FakeExtractor({}, total=200)
+    entry = governing_entry()
+
+    flow.extract_with_ocr_plan(extractor, None, None, None, None, entry, flow.OcrBudget())
+
+    assert len(entry["ocr_pages"]) == flow.MAX_DOCUMENT_OCR_PAGES
+    assert len(entry["pending_pages"]) == 200 - flow.MAX_DOCUMENT_OCR_PAGES
+    assert entry["complete"] is False
+    assert entry["ocr_stop_reason"] == "document_ocr_budget"
 
 
 def test_explicit_requirement_stops_the_search():
@@ -695,9 +711,9 @@ def test_resume_extracts_from_receipt_and_keeps_partial_unresolved(tmp_path):
 
     assert summary["network_requests"] == 0
     assert summary["secop1_receipts_used"] == 1
-    assert summary["secop1_ocr_pages"] == 24  # 12 + one progressive extension
+    assert summary["secop1_ocr_pages"] == 36  # 12 + extensions until the document is read
     assert results[0]["status"] == "not_resolved"
-    assert results[0]["document_stop_reason"] == "ocr_document_ocr_budget"
+    assert results[0]["document_stop_reason"] == "ocr_document_complete"
 
 
 def test_resume_without_receipt_never_downloads(tmp_path):

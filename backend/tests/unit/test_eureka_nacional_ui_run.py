@@ -161,7 +161,7 @@ def test_ready_session_runs_once_with_the_fixed_discovery_only_command(root):
         "--processes",
         "15",
         "--discovery-pages",
-        "18",
+        "80",
         "--recent-days",
         "3",
     ]
@@ -414,3 +414,54 @@ def test_readiness_output_has_no_secrets(monkeypatch, capsys):
     assert output["ready"] is False
     assert output["network_requests_paid"] == 0
     assert set(output) == {"ready", "checks", "network_requests_paid"}
+
+
+class PartialProcess(FakeProcess):
+    """A search that stopped on its page ceiling with part of the window uncovered."""
+
+    @property
+    def stdout(self):
+        yield from super().stdout
+        data = json.loads((self.root / "en01-sim" / "processes.json").read_text(encoding="utf-8"))
+        data["coverage"] = {
+            "pagination_depth_reached_window_start": False,
+            "uncovered_hours": 2.9,
+            "uncovered_fraction": 0.041,
+            "next_page": 81,
+            "continuable": True,
+        }
+        write(self.root / "en01-sim" / "processes.json", data)
+
+
+def test_continue_mode_resumes_the_stored_search_from_its_next_page(root):
+    runs, calls = controller(root, lambda: PartialProcess(root, depth=False))
+    first = runs.readiness("discovery")
+    assert first["configuration"]["intent"] == "discovery"
+    assert runs.start(first["confirmation_id"])["started"] is True
+    partial = wait_finished(runs)
+    assert partial["window_covered"] is False
+    assert partial["intent"] == "discovery"
+
+    ready = runs.readiness("continue")
+
+    assert ready["configuration"]["continuation_of"] == "en01-sim"
+    assert ready["configuration"]["start_page"] == 81
+    assert ready["configuration"]["uncovered_hours"] == 2.9
+    assert runs.start(ready["confirmation_id"])["started"] is True
+    wait_finished(runs)
+    assert calls[1][-2:] == ["--continue-discovery", "en01-sim"]
+    assert "--continue-discovery" not in calls[0]
+
+
+def test_continue_is_refused_when_the_last_search_covered_its_window(root):
+    runs, calls = controller(root, lambda: FakeProcess(root))
+    ready = runs.readiness()
+    runs.start(ready["confirmation_id"])
+    wait_finished(runs)
+
+    result = runs.readiness("continue")
+
+    assert result["ready"] is False
+    assert result["reason"] == "sin_descubrimiento_para_continuar"
+    assert "confirmation_id" not in result
+    assert len(calls) == 1

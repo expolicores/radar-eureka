@@ -2118,17 +2118,18 @@ def test_pages_with_few_valid_dates_never_trigger_the_window_stop(tmp_path, monk
     assert discovery["stop_reason"] == "page_budget"
 
 
-def test_page_window_and_eighteen_page_budget():
+def test_page_window_and_runaway_page_ceiling():
     window = en01.page_window(
         [{"process_reference": "r", "published_at": "2026-11-01T10:00:00"}] * 30, 2, CUTOFF
     )
 
     assert window["past_window_start"] is True
-    assert en01.DISCOVERY_ONLY_MAX_PAGES == 18
+    # The ceiling only guards against a runaway loop: a 72 h window needs about 20 pages.
+    assert en01.DISCOVERY_ONLY_MAX_PAGES == 80
     assert 1 + en01.DISCOVERY_ONLY_MAX_PAGES <= en01.DISCOVERY_ONLY_CREDITS
 
 
-def test_eighteen_pages_are_accepted_only_with_discovery_only(monkeypatch, tmp_path):
+def test_up_to_eighty_pages_are_accepted_only_with_discovery_only(monkeypatch, tmp_path):
     monkeypatch.setenv("LICITACIONES_PROFILE_ID", EXAMPLE_PROFILE)
     monkeypatch.setitem(
         sys.modules, "playwright.sync_api", SimpleNamespace(sync_playwright=nullcontext)
@@ -2140,16 +2141,95 @@ def test_eighteen_pages_are_accepted_only_with_discovery_only(monkeypatch, tmp_p
     run = Mock(return_value=0)
     monkeypatch.setattr(en01, "run", run)
 
-    assert en01.main(["--exploratory", "--discovery-only", "--discovery-pages", "18"]) == 0
+    assert en01.main(["--exploratory", "--discovery-only", "--discovery-pages", "80"]) == 0
     client, args, *_ = run.call_args.args
-    assert args.discovery_pages == 18
-    assert client.request_limit == en01.DISCOVERY_ONLY_CREDITS == 30
-    assert 350 < client.deadline - time.monotonic() <= en01.DISCOVERY_ONLY_SECONDS
+    assert args.discovery_pages == 80
+    assert client.request_limit == en01.DISCOVERY_ONLY_CREDITS == 90
+    assert 890 < client.deadline - time.monotonic() <= en01.DISCOVERY_ONLY_SECONDS
     for argv in (
         ["--exploratory", "--discovery-pages", "9"],
-        ["--exploratory", "--discovery-only", "--discovery-pages", "19"],
+        ["--exploratory", "--discovery-only", "--discovery-pages", "81"],
         ["--discovery-only", "--discovery-pages", "18"],
+        ["--exploratory", "--continue-discovery", "en01-abc"],
     ):
         with pytest.raises(SystemExit):
             en01.main(argv)
     assert run.call_count == 1
+
+
+def test_date_only_rows_never_make_a_page_budget_stop_look_complete(tmp_path, monkeypatch):
+    # Arrange: the 05-12 shape. Every page holds date-only rows (00:00) older than the window
+    # start, but the reliable moments of the last page read are still inside the window.
+    def pages(page):
+        return dated_rows(page, "2026-11-18 13:00:00", 26) + dated_rows(
+            page, "2026-11-10", 4, offset=90
+        )
+
+    # Act
+    calls, discovery = run_discovery(tmp_path, monkeypatch, pages, discovery_pages=3)
+
+    # Assert
+    coverage = discovery["coverage"]
+    assert calls == [1, 2, 3]
+    assert discovery["stop_reason"] == "page_budget"
+    assert discovery["pages"][-1]["oldest_reliable"] == "2026-11-18T13:00-05:00"
+    assert coverage["pagination_depth_reached_window_start"] is False
+    assert coverage["covered_back_to"] == "2026-11-18T13:00-05:00"
+    assert coverage["uncovered_hours"] == 25.0  # window starts 17-11 12:00
+    assert coverage["uncovered_fraction"] == round(25 / 48, 3)
+    assert coverage["continuable"] is True
+    assert coverage["next_page"] == 4
+
+
+def test_continuation_reads_only_the_next_pages_with_the_same_window(tmp_path, monkeypatch):
+    # Arrange: a first discovery stopped on its page ceiling after three pages.
+    root = tmp_path / "runs"
+    first = root / "en01-a"
+    first.mkdir(parents=True)
+
+    def pages(page):
+        published = "2026-11-18 13:00:00" if page < 5 else "2026-11-15 10:00:00"
+        return dated_rows(page, published)
+
+    run_discovery(first, monkeypatch, pages, discovery_pages=3)
+    stored = report(first, "processes.json")
+    stored["mode"] = "discovery_only"
+    (first / "processes.json").write_text(json.dumps(stored), encoding="utf-8")
+    args = discovery_args(discovery_pages=80, continue_discovery="en01-a", recent_days=7)
+
+    # Act
+    started = en01.prepare_continuation(args, root)
+    second = root / "en01-b"
+    second.mkdir()
+    calls, discovery = run_discovery(
+        second,
+        monkeypatch,
+        # The feed moved down: page 4 now repeats rows of page 3 already recorded.
+        lambda page: dated_rows(3, "2026-11-18 13:00:00") if page == 4 else pages(page),
+        **{k: getattr(args, k) for k in vars(args) if k != "discovery_only"},
+    )
+
+    # Assert
+    assert started == CUTOFF  # same window as the original run
+    assert args.recent_days == 2
+    assert args.start_page == 4
+    assert calls == [4, 5]  # pages 1-3 are never requested again
+    assert discovery["continuation_of"] == "en01-a"
+    assert discovery["start_page"] == 4
+    assert discovery["stop_reason"] == "window_start_reached"
+    assert discovery["duplicates"] == 30  # page 4 rows were already recorded
+    assert discovery["coverage"]["pagination_depth_reached_window_start"] is True
+    assert discovery["coverage"]["uncovered_hours"] == 0.0
+
+
+def test_a_department_check_or_a_full_run_is_never_continued(tmp_path):
+    root = tmp_path / "runs"
+    run = root / "en01-a"
+    run.mkdir(parents=True)
+    (run / "processes.json").write_text(
+        json.dumps({"cutoff": CUTOFF.isoformat(), "processes": [], "pages": []}),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="descubrimiento nacional"):
+        en01.prepare_continuation(discovery_args(continue_discovery="en01-a"), root)

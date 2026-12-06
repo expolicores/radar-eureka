@@ -174,8 +174,14 @@ def consolidate(
         # «New in the latest run» follows national searches only: a department-scoped check
         # (for instance a coverage probe) still contributes dates, but never becomes "latest".
         national = (data.get("geography") or {}).get("scope") != "departments"
+        # A continuation of a discovery (same window, next pages) is the same discovery.
+        alias = (data.get("continuation_of") if isinstance(data, dict) else None) or run.name
         if moment and processes and national:
-            discoveries.append((moment, run.name, eligible))
+            existing = next((d for d in discoveries if d[1] == alias), None)
+            if existing is not None:
+                eligible = existing[2]
+            else:
+                discoveries.append((moment, alias, eligible))
         for process in processes:
             if not isinstance(process, dict) or not process.get("process_reference"):
                 continue
@@ -193,7 +199,7 @@ def consolidate(
                 },
             )
             record["runs"].append({"run": run.name, "scope": scope})
-            record.setdefault("_seen", []).append((observed[1], run.name, observed[0]))
+            record.setdefault("_seen", []).append((observed[1], alias, observed[0], run.name))
             if moment:
                 eligible[key] = eligible.get(key, False) or process.get("excluded_reason") is None
             record["selected"] |= bool(process.get("sampled"))
@@ -231,7 +237,8 @@ def consolidate(
             "corrida_de_descubrimiento" if first[2] == "discovery" else ("fecha_de_archivo")
         )
         record["last_seen_at"] = iso_minutes(feed[-1][0]) if feed else None
-        record["last_seen_run"] = feed[-1][1] if feed else None
+        # The concrete run that holds the process (a continuation keeps its own file).
+        record["last_seen_run"] = feed[-1][3] if feed else None
         first_in_latest = latest is not None and first[1] == latest[1]
         record["budget"] = assess_budget(budget_policy, record.get("amount"))
         record["new_in_latest_run"] = bool(
@@ -354,6 +361,7 @@ def consolidate(
                 "finding_derived": not finding,
                 "finding_basis": finding.get("basis"),
                 "complete_primary": (result.get("document_coverage") or {}).get("complete_primary"),
+                "reading_policy": result.get("reading_policy"),
                 "primary_coverage": primary_coverage(
                     result.get("documents")
                     or analysed_documents.get(result.get("process_reference"), [])
@@ -565,7 +573,12 @@ def primary_coverage(documents):
             continue
         total = doc["total_pages"]
         pending = len(doc.get("pending_pages") or [])
-        parts.append({"document": doc.get("name"), "seen": total - pending, "total": total})
+        part = {"document": doc.get("name"), "seen": total - pending, "total": total}
+        if pending:
+            # Which pages are missing and why the reading stopped (never read as absence).
+            part["pending_pages"] = sorted(doc.get("pending_pages") or [])[:40]
+            part["stop_reason"] = doc.get("ocr_stop_reason")
+        parts.append(part)
     return parts
 
 

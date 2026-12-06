@@ -639,21 +639,27 @@ OCR_TOPIC = re.compile(
 )
 PAGE_REFERENCE = re.compile(r"\b(?:paginas?|pags?\.?|folios?)\s+(\d{1,4})\b")
 INDEX_ENTRY = re.compile(r"(?:\.\s*){3,}(\d{1,4})\s*$")
-GOVERNING_OCR_PAGES = 12
-RUN_OCR_PAGES = 60
-RUN_OCR_SECONDS = 360
+GOVERNING_OCR_PAGES = 12  # first selective allowance; extended while the case stays open
+# Run limits are a safety net against runaway extraction, not a reading budget: a batch of
+# eight governing documents of 40-100 pages fits. A document that still stops on them keeps
+# its pending pages (partial, never read as absence) and is read again by a later flow.
+RUN_OCR_PAGES = 1200
+RUN_OCR_SECONDS = 3600
 PASS_PAGES = 2  # keeps each pass within the existing 14 s OCR document timeout
 INITIAL_WINDOW = (1, 2, 3)
 # Scanned governing documents: after the cover/index, probe across the document to find the
 # participation/habilitation section instead of reading forward from page 4 (sections often
 # sit in the middle or second half of invitations).
 PROBE_FRACTIONS = (0.5, 0.35, 0.65, 0.25, 0.8, 0.15, 0.9)
-# Progressive extension inside the same governing document while the case stays unresolved,
-# only with run OCR budget to spare (the run limits RUN_OCR_PAGES / RUN_OCR_SECONDS stand).
+# Progressive extension inside the same governing document while the case stays unresolved:
+# 12 more pages each time, until the document is complete or the classifier reaches a formal
+# conclusion. MAX_DOCUMENT_OCR_PAGES only guards against pathological files (a longer
+# document stays partial with its pending pages and a reason, for assisted review).
 EXTENSION_PAGES = 12
-MAX_EXTENSIONS = 1
-EXTENSION_RESERVE = 24
-READING_STRATEGY = "estructura-v2"
+MAX_DOCUMENT_OCR_PAGES = 144
+MAX_EXTENSIONS = (MAX_DOCUMENT_OCR_PAGES - GOVERNING_OCR_PAGES) // EXTENSION_PAGES
+EXTENSION_RESERVE = 0
+READING_STRATEGY = "estructura-v3-completa"
 
 
 class OcrBudget:

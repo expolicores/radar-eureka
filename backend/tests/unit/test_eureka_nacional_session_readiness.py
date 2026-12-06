@@ -169,7 +169,8 @@ def test_coverage_separates_depth_newest_notice_and_empty_interval():
 
     assert coverage["window_start"] == (CUTOFF - timedelta(days=2)).isoformat(timespec="minutes")
     assert coverage["pagination_depth_reached_window_start"] is True
-    assert coverage["oldest_published_seen"] == "2026-11-26T00:00-05:00"
+    # Date-only values (00:00) are not reliable moments: they never prove depth.
+    assert coverage["oldest_published_seen"] == "2026-11-27T18:25-05:00"
     assert coverage["newest_published_seen"] == "2026-11-27T18:25-05:00"
     assert coverage["interval_without_observed_notices_hours"] == 27.0
 

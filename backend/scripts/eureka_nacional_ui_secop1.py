@@ -270,7 +270,7 @@ class Secop1Assist:
                         "--tesseract",
                         TESSERACT,
                     ),
-                    900,
+                    secop1.RUN_OCR_SECONDS + 300,
                 )
                 record["analysis"] = "terminado" if code == 0 else f"fallido:{code}"
             record["status"] = "finalizada"

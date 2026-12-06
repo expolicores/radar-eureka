@@ -39,6 +39,7 @@ def record(number, *, source="secop2", hours=48, amount=5_000_000, **extra):
         "first_seen_at": "2026-11-28T10:06-05:00",
         "last_seen_run": "en01-new",
         "runs": [{"run": "en01-new", "scope": "discovery"}],
+        "url": f"https://community.secop.gov.co/{number}",
         **extra,
     }
 
@@ -69,7 +70,12 @@ def test_plan_applies_budget_reviews_evidence_deadline_and_source_rules():
         record(4, human={**NO_HUMAN, "reviewed": True}),
         record(5, analysis={"finding": "uncertain"}, pending_reason=None),
         record(6, hours=3),
-        record(14852528, source="secop1", pending_reason="requiere_adquisicion_asistida"),
+        record(
+            14852528,
+            source="secop1",
+            documents_status="rector_pendiente",
+            pending_reason="requiere_adquisicion_asistida",
+        ),
         record(
             8,
             inventory="complete",
@@ -84,13 +90,15 @@ def test_plan_applies_budget_reviews_evidence_deadline_and_source_rules():
     manual = {e["key"]: e["reason"] for e in plan["manual"]}
 
     assert [(i["key"], i["stage"]) for i in plan["items"]] == [
+        ("CO1.NTC.6", "inventario"),  # closes within 6 h: first, never excluded silently
         ("CO1.NTC.2", "inventario"),  # urgent: closes within 48 h
         ("CO1.NTC.8", "rector"),
         ("CO1.NTC.1", "inventario"),
     ]
+    assert keys(plan["urgent"]) == ["CO1.NTC.6"]
     assert excluded["CO1.NTC.3"] == "cuantia_igual_o_superior_al_limite"
     assert excluded["CO1.NTC.4"] == "revision_humana_registrada"
-    assert excluded["CO1.NTC.6"] == "cierre_inminente"
+    assert "CO1.NTC.6" not in excluded
     assert excluded["CO1.NTC.10"] == "fuera_del_alcance_comercial"
     assert manual["secop1:26-13-14852528"] == "requiere_adquisicion_asistida"
     assert manual["CO1.NTC.9"] == "bloqueado_por_tamano"
@@ -100,22 +108,24 @@ def test_plan_applies_budget_reviews_evidence_deadline_and_source_rules():
     assert plan["limits"]["retries"] == 0
 
 
-def test_twelve_eligible_give_a_batch_of_eight_and_keep_four_deferred():
+def test_twelve_eligible_are_authorized_together_in_two_technical_batches():
     records = [record(n, hours=72 + n) for n in range(1, 13)]
     plan = plan_for(records)
 
-    assert len(plan["items"]) == flows.MAX_PROCESSES == 8
-    assert keys(plan["deferred"]) == [f"CO1.NTC.{n}" for n in range(9, 13)]
-    assert {e["reason"] for e in plan["deferred"]} == {"limite_operativo_del_lote"}
+    assert len(plan["items"]) == 12
+    assert [i["batch"] for i in plan["items"]] == [1] * flows.MAX_PROCESSES + [2] * 4
+    assert plan["deferred"] == []
     assert plan["counts"] == {
         "pending_eligible": 12,
         "automatic": 12,
-        "next_batch": 8,
-        "deferred": 4,
+        "next_batch": 12,
+        "deferred": 0,
         "manual": 0,
         "excluded": 0,
-        "batches": 1,
+        "batches": 2,
         "secop1_inventory": 0,
+        "urgent": 0,
+        "by_source": {"secop2": 12},
     }
 
 
@@ -154,8 +164,8 @@ def test_previously_deferred_go_before_new_processes_but_not_before_urgent_ones(
     plan = plan_for(deferred_old + new + urgent)
 
     assert keys(plan["items"])[:4] == ["CO1.NTC.20", "CO1.NTC.1", "CO1.NTC.2", "CO1.NTC.3"]
-    assert len(plan["items"]) == 8
-    assert len(plan["deferred"]) == 3  # new processes wait for the next batch
+    assert len(plan["items"]) == 11  # new processes follow in the second technical batch
+    assert plan["deferred"] == []
 
 
 def test_a_new_search_does_not_drop_the_deferred():

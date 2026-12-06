@@ -19,7 +19,6 @@ const reasonLabels: Record<string, string> = {
   revision_humana_registrada: "Ya tiene revisión humana",
   evidencia_documental_ya_disponible: "Ya tiene evidencia documental",
   cerrado: "Cerrado",
-  cierre_inminente: "Cierra en menos de 6 h",
   secop1_requiere_adquisicion_asistida:
     "SECOP I: requiere adquisición asistida (inicio de sesión manual)",
   fuente_no_secop: "Fuente distinta de SECOP",
@@ -40,7 +39,19 @@ const checkTitles: Record<string, string> = {
 const stageLabels: Record<string, string> = {
   inventario: "Inventario → rector → análisis",
   rector: "Descarga del rector → análisis",
-  inventario_secop1: "Solo inventario SECOP I (la descarga del rector es asistida)",
+  lectura: "Nueva lectura completa del rector ya descargado (sin descarga)",
+  inventario_secop1: "Inventario SECOP I (luego adquisición asistida o rector aportado)",
+  manual: "Rector aportado por el operador → análisis",
+};
+
+const rejectionLabels: Record<string, string> = {
+  no_es_un_pdf: "El archivo no es un PDF.",
+  pdf_incompleto: "El PDF está incompleto (falta el marcador final); descárguelo de nuevo.",
+  supera_el_tamano_maximo: "El PDF supera el tamaño máximo admitido.",
+  sin_rector_inventariado:
+    "El proceso aún no tiene un documento rector inventariado; primero debe inventariarse.",
+  corrida_activa: "Hay otra ejecución en curso; espere a que termine.",
+  proceso_no_encontrado: "Proceso no encontrado en el panel.",
 };
 
 const pauseLabels: Record<string, string> = {
@@ -51,18 +62,68 @@ const pauseLabels: Record<string, string> = {
 const flowStatus: Record<FlowRecord["status"], [string, BadgeTone]> = {
   ejecutando: ["Ejecutando", "info"],
   pausada: ["Pausado: requiere su intervención", "review"],
-  finalizada: ["Finalizado", "good"],
+  finalizada: ["Autorización completada", "good"],
   detenida: ["Detenido", "critical"],
+  cancelada: ["Cancelado por el operador", "review"],
 };
 
 const when = (value?: string | null) => (value ? formatBogotaNumericDateTime(value) : "—");
 
-function ItemRow({ item }: { item: FlowItem }) {
+function Attach({ item, onDone }: { item: FlowItem; onDone: () => void }) {
+  const attach = useMutation({
+    mutationFn: (file: File) => nacionalApi.documentsAttach(item.key, file),
+    onSuccess: (result) => {
+      if (result.started) onDone();
+    },
+  });
+  const reason =
+    attach.data && !attach.data.started
+      ? attach.data.reason
+      : attach.error instanceof ApiError
+        ? attach.error.message
+        : null;
+  return (
+    <div className="small">
+      <label>
+        Aportar el PDF del rector (usted lo descarga del expediente; se valida y se analiza al
+        instante):{" "}
+        <input
+          type="file"
+          accept="application/pdf,.pdf"
+          aria-label={`Aportar rector de ${item.key}`}
+          disabled={attach.isPending}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) attach.mutate(file);
+          }}
+        />
+      </label>
+      {attach.isPending && <span role="status"> Registrando…</span>}
+      {reason && <span role="alert"> {rejectionLabels[reason] ?? reason}</span>}
+    </div>
+  );
+}
+
+function ItemRow({ item, onAttached }: { item: FlowItem; onAttached?: () => void }) {
   return (
     <li>
+      {item.closing_soon && (
+        <>
+          <Badge tone="critical">Cierra en menos de 6 h</Badge>{" "}
+        </>
+      )}
       <strong>{item.key}</strong> · {item.entity_name} · {item.department ?? "—"} ·{" "}
       {item.amount_cop ? money(item.amount_cop) : "Cuantía por verificar"} · cierre{" "}
       {when(item.deadline_at)}
+      {item.url && (
+        <>
+          {" "}
+          ·{" "}
+          <a href={item.url} target="_blank" rel="noreferrer">
+            expediente
+          </a>
+        </>
+      )}
       <div className="small">
         {item.object}
         {item.batch ? ` · lote ${item.batch}` : ""}
@@ -71,18 +132,67 @@ function ItemRow({ item }: { item: FlowItem }) {
         {item.stage ? ` · ${stageLabels[item.stage]}` : ""}
         {item.reason ? ` · ${reasonLabels[item.reason] ?? item.reason}` : ""}
       </div>
+      {item.attachable && onAttached && <Attach item={item} onDone={onAttached} />}
     </li>
   );
 }
 
-function FlowResult({ flow }: { flow: FlowRecord }) {
+function Unresolved({ flow }: { flow: FlowRecord }) {
+  const unresolved = flow.unresolved;
+  if (!unresolved || flow.status === "ejecutando") return null;
+  if (!unresolved.count) {
+    return (
+      <p className="small">Todos los procesos de la autorización tienen lectura documental.</p>
+    );
+  }
+  return (
+    <div className="notice" role="note" aria-label="Pendientes de la autorización">
+      <div>
+        <strong>
+          {unresolved.count} proceso(s) de esta autorización siguen sin lectura documental
+        </strong>
+        , con su motivo:
+        <ul className="small">
+          {Object.entries(unresolved.by_reason).map(([reason, count]) => (
+            <li key={reason}>
+              {reasonLabels[reason] ?? reason}: {count}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function FlowResult({ flow, active }: { flow: FlowRecord; active: boolean }) {
   const [label, tone] = flowStatus[flow.status];
+  const client = useQueryClient();
+  const cancel = useMutation({
+    mutationFn: nacionalApi.documentsCancel,
+    onSettled: () => void client.invalidateQueries({ queryKey: ["nacional-documents"] }),
+  });
+  const total = flow.plan.batches ?? 0;
   return (
     <div className="card" aria-label="Análisis documental">
       <p>
         <Badge tone={tone}>{label}</Badge> Análisis documental iniciado {when(flow.started_at)}
         {flow.finished_at ? ` · terminó ${when(flow.finished_at)}` : ""}
       </p>
+      {active && (
+        <p className="small" role="status">
+          {flow.current_batch && total
+            ? `Lote técnico ${flow.current_batch} de ${total}. `
+            : "Preparando. "}
+          El avance queda guardado después de cada paso.{" "}
+          {flow.cancel_requested_at ? (
+            "Cancelación solicitada: se detiene al terminar el paso actual."
+          ) : (
+            <button className="btn sm" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
+              Cancelar análisis
+            </button>
+          )}
+        </p>
+      )}
       <ol className="small">
         {flow.steps.map((step, i) => (
           <li key={`${step.name}-${i}`}>
@@ -92,10 +202,21 @@ function FlowResult({ flow }: { flow: FlowRecord }) {
           </li>
         ))}
       </ol>
-      {flow.status === "finalizada" && (
+      {flow.status === "cancelada" && (
+        <p role="alert" className="notice">
+          Cancelado por el operador. Lo ya hecho quedó guardado; al volver a confirmar se continúa
+          con lo pendiente, sin repetir inventarios ni descargas.
+        </p>
+      )}
+      {flow.manual_rejection && (
+        <p role="alert" className="notice">
+          El documento aportado no se registró ({flow.manual_rejection}). No se analizó nada.
+        </p>
+      )}
+      {!!flow.secop1_skipped?.length && (
         <p className="small">
-          Lote terminado. Los procesos que quedaron diferidos siguen pendientes: puede revisar el
-          siguiente lote con «Analizar documentos pendientes», sin repetir la búsqueda.
+          Lotes SECOP I no admitidos por la cola de su corrida (quedan pendientes):{" "}
+          {flow.secop1_skipped.map((s) => s.constancias.join(", ")).join(" · ")}
         </p>
       )}
       {flow.status === "pausada" && (
@@ -125,6 +246,7 @@ function FlowResult({ flow }: { flow: FlowRecord }) {
           resultado parcial quedó guardado; no se reintenta automáticamente.
         </p>
       )}
+      <Unresolved flow={flow} />
       {!!flow.outcomes?.length && (
         <ul className="small" aria-label="Resultado por proceso">
           {flow.outcomes.map((o) => (
@@ -142,45 +264,56 @@ function FlowResult({ flow }: { flow: FlowRecord }) {
   );
 }
 
-/**
- * «Analizar documentos pendientes»: muestra el plan, comprueba la sesión cuando
- * hace falta inventario, pide confirmación y sigue el progreso. Nunca reintenta.
- */
 function Authorized({ plan }: { plan: FlowPlan }) {
   const a = plan.authorized;
   if (!a) return null;
   return (
     <div className="notice info" role="note" aria-label="Operaciones autorizadas">
       <div>
-        <strong>Esta confirmación autoriza como máximo:</strong>
+        <strong>Esta confirmación autoriza exactamente este conjunto, y nada más:</strong>
         <ul className="small">
           {a.secop2_processes > 0 && (
             <li>
-              {a.secop2_processes} procesos SECOP II en {a.secop2_batches} lote(s) de hasta{" "}
-              {plan.limits.processes}: inventario de hasta {a.secop2_inventory_credits_max} unidades
-              internas
-              {a.secop2_inventory_credits_expected
-                ? ` (habitual ≈ ${a.secop2_inventory_credits_expected})`
-                : ""}{" "}
-              y hasta {a.secop2_document_downloads_max} descargas de documento rector, con análisis
-              local.
+              {a.secop2_processes} procesos SECOP II, procesados en {a.secop2_batches} lote(s)
+              técnico(s) de hasta {plan.limits.processes}
+              {a.secop2_inventory_processes
+                ? `: inventario de ${a.secop2_inventory_processes} (hasta ${a.secop2_inventory_credits_max} unidades internas${
+                    a.secop2_inventory_credits_expected
+                      ? `, habitual ≈ ${a.secop2_inventory_credits_expected}`
+                      : ""
+                  })`
+                : ""}
+              , hasta {a.secop2_document_downloads_max} descargas de documento rector
+              {a.secop2_rereadings ? ` y ${a.secop2_rereadings} nuevas lecturas sin descarga` : ""},
+              con lectura local completa.
             </li>
           )}
           {a.secop1_inventory_processes > 0 && (
             <li>
               Inventario de {a.secop1_inventory_processes} procesos SECOP I en{" "}
-              {a.secop1_inventory_lots} lote(s) de hasta {plan.limits.secop1_lot} (hasta{" "}
-              {a.secop1_inventory_credits_max} unidades). Sin descargas SECOP I: la adquisición del
-              rector es asistida y se confirma aparte.
+              {a.secop1_inventory_lots} lote(s) de hasta {plan.limits.secop1_lot} (una unidad por
+              proceso). Sin descargas SECOP I: luego la adquisición es asistida o usted aporta el
+              rector.
             </li>
           )}
-          <li>Sin reintentos. Si la sesión requiere intervención, se pausa de forma segura.</li>
+          <li>
+            Las unidades internas solo controlan el trabajo del programa; no son créditos de
+            Licitaciones.info.
+          </li>
+          <li>
+            Sin reintentos. Puede cancelar en cualquier momento; si la sesión requiere su
+            intervención, se pausa. Lo hecho no se repite al continuar.
+          </li>
         </ul>
       </div>
     </div>
   );
 }
 
+/**
+ * Análisis documental: muestra el conjunto finito, comprueba la sesión cuando hace falta
+ * inventario, pide una confirmación y sigue el progreso por lotes técnicos. Nunca reintenta.
+ */
 export function NacionalDocuments() {
   const client = useQueryClient();
   const [dialog, setDialog] = useState(false);
@@ -203,6 +336,14 @@ export function NacionalDocuments() {
   });
   const flow = status.data?.flow ?? null;
   const active = !!status.data?.active;
+  const run = useQuery({
+    queryKey: ["nacional-run"],
+    queryFn: nacionalApi.runStatus,
+    retry: false,
+  });
+  const lastRun = run.data?.run;
+  // «Buscar y analizar»: al terminar la búsqueda se presenta de inmediato el análisis de la
+  // corrida para autorizarlo; nunca se inicia sin la confirmación del operador.
   const previous = useRef<string | null>(null);
   const flowState = flow ? `${flow.flow_id}:${flow.status}` : null;
   useEffect(() => {
@@ -213,8 +354,6 @@ export function NacionalDocuments() {
     previous.current = flowState;
   }, [client, flowState]);
 
-  if (status.isError) return null;
-  const plan = readiness.data?.plan;
   const open = (chosen: FlowScope) => {
     if (readiness.isPending || active) return;
     setScope(chosen);
@@ -222,14 +361,44 @@ export function NacionalDocuments() {
     start.reset();
     readiness.mutate(chosen);
   };
+  const offer =
+    !run.data?.active &&
+    lastRun?.intent === "full" &&
+    lastRun.status === "finalizada" &&
+    !!lastRun.new_eligible?.length &&
+    !active &&
+    !dialog;
+  const attached = () => {
+    setDialog(false);
+    readiness.reset();
+    void client.invalidateQueries({ queryKey: ["nacional-documents"] });
+  };
+
+  if (status.isError) return null;
+  const plan = readiness.data?.plan;
   const confirm = () => {
     const id = readiness.data?.confirmation_id;
     if (!id || confirming.current || start.isPending) return;
     confirming.current = true;
     start.mutate(id, { onSettled: () => (confirming.current = false) });
   };
+  const analysedRun = flow?.plan.scope === "run" && flow.started_at > (lastRun?.started_at ?? "");
   return (
     <div>
+      {offer && !analysedRun && (
+        <div className="notice" role="alert" aria-label="Análisis documental pendiente">
+          <div>
+            <strong>
+              La búsqueda terminó: {lastRun.new_eligible?.length} procesos nuevos aún no tienen
+              análisis documental.
+            </strong>{" "}
+            Revise el conjunto y las operaciones externas, y autorice el análisis.{" "}
+            <button className="btn sm primary" onClick={() => open("run")}>
+              Revisar y autorizar el análisis
+            </button>
+          </div>
+        </div>
+      )}
       <button
         className="btn primary"
         disabled={active || readiness.isPending || start.isPending || dialog}
@@ -261,10 +430,33 @@ export function NacionalDocuments() {
                   : "Analizar documentos pendientes"}
               </h2>
               <p aria-label="Resumen de pendientes">
-                {plan.counts.pending_eligible} pendientes elegibles · {plan.counts.next_batch} en el
-                próximo lote (máximo {plan.limits.processes}) · {plan.counts.deferred} quedan para
-                lotes siguientes · {plan.counts.manual} requieren intervención manual
+                {plan.counts.pending_eligible} elegibles sin lectura documental
+                {plan.counts.by_source
+                  ? ` (${plan.counts.by_source.secop2 ?? 0} SECOP II, ${plan.counts.by_source.secop1 ?? 0} SECOP I)`
+                  : ""}{" "}
+                · {plan.items.length} SECOP II avanzan automáticamente ·{" "}
+                {plan.counts.secop1_inventory ?? 0} SECOP I a inventariar · {plan.counts.manual}{" "}
+                requieren intervención humana
+                {plan.counts.deferred
+                  ? ` · ${plan.counts.deferred} fuera del máximo de seguridad`
+                  : ""}
               </p>
+              {!!plan.urgent?.length && (
+                <div className="notice" role="alert" aria-label="Urgentes sin resolver">
+                  <div>
+                    <strong>
+                      {plan.urgent.length} proceso(s) cierran en menos de 6 horas y aún no tienen
+                      lectura documental.
+                    </strong>{" "}
+                    Van primero; si no alcanzan a analizarse, revise el expediente de inmediato.
+                    <ul>
+                      {plan.urgent.map((item) => (
+                        <ItemRow key={item.key} item={item} />
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
               <Authorized plan={plan} />
               {!!plan.secop1_lots?.length && (
                 <details open>
@@ -284,24 +476,24 @@ export function NacionalDocuments() {
                 <p>No hay procesos SECOP II que puedan avanzar automáticamente ahora.</p>
               ) : (
                 <>
-                  <p>
-                    {plan.batches && plan.batches > 1
-                      ? `SECOP II: ${plan.items.length} procesos en ${plan.batches} lotes`
-                      : `Próximo lote (${plan.items.length})`}
-                    :
-                  </p>
-                  <ul>
-                    {plan.items.map((item) => (
-                      <ItemRow key={item.key} item={item} />
-                    ))}
-                  </ul>
+                  <details open={plan.items.length <= 16}>
+                    <summary>
+                      SECOP II: {plan.items.length} procesos en {plan.batches ?? 1} lote(s)
+                      técnico(s)
+                    </summary>
+                    <ul>
+                      {plan.items.map((item) => (
+                        <ItemRow key={item.key} item={item} />
+                      ))}
+                    </ul>
+                  </details>
                 </>
               )}
               {!!plan.deferred.length && (
                 <details>
                   <summary>
-                    Diferidos por límite del lote ({plan.deferred.length}): siguen pendientes para
-                    el siguiente lote
+                    Fuera del máximo de seguridad de una autorización ({plan.deferred.length}):
+                    siguen pendientes para la siguiente
                   </summary>
                   <ul>
                     {plan.deferred.map((item) => (
@@ -312,10 +504,14 @@ export function NacionalDocuments() {
               )}
               {!!plan.manual.length && (
                 <details>
-                  <summary>Requieren intervención manual ({plan.manual.length})</summary>
+                  <summary>Requieren intervención humana ({plan.manual.length})</summary>
+                  <p className="small">
+                    Cada uno indica por qué. Cuando el rector es inaccesible, pesado o de SECOP I,
+                    puede aportar el PDF: se valida y se analiza al instante, sin conexión.
+                  </p>
                   <ul>
                     {plan.manual.map((item) => (
-                      <ItemRow key={item.key} item={item} />
+                      <ItemRow key={item.key} item={item} onAttached={attached} />
                     ))}
                   </ul>
                 </details>
@@ -338,12 +534,14 @@ export function NacionalDocuments() {
                 </details>
               )}
               <p className="small">
-                Límites: hasta {plan.limits.processes} procesos · inventario ≤{" "}
-                {plan.limits.inventory_credits} créditos internos y {plan.limits.inventory_seconds}{" "}
-                s · rector ≤ {plan.limits.document_max_mib} MiB y {plan.limits.document_seconds} s
-                por documento · OCR {plan.limits.ocr_pages_per_governing_document} páginas por
-                rector más una ampliación de {plan.limits.ocr_extension_pages} · sin reintentos.
-                SECOP II solamente; SECOP I queda pendiente de adquisición asistida.
+                Protecciones: lotes técnicos de {plan.limits.processes} · rector ≤{" "}
+                {plan.limits.document_max_mib} MiB y {plan.limits.document_seconds} s por descarga,
+                un intento por documento · lectura: primero las secciones de experiencia y
+                requisitos habilitantes ({plan.limits.ocr_pages_initial} páginas), luego se amplía
+                de {plan.limits.ocr_extension_pages} en {plan.limits.ocr_extension_pages} hasta
+                completar el rector o llegar a una conclusión (tope de seguridad{" "}
+                {plan.limits.ocr_pages_per_document_max} páginas por documento) · se registran las
+                páginas leídas, las faltantes y el motivo · sin reintentos.
               </p>
               {plan.needs_session && !!readiness.data?.checks.length && (
                 <ul className="small" aria-label="Preparación del navegador">
@@ -390,7 +588,7 @@ export function NacionalDocuments() {
           No se reintenta automáticamente.
         </p>
       )}
-      {flow && <FlowResult flow={flow} />}
+      {flow && <FlowResult flow={flow} active={active} />}
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { ApiError } from "../../api/client";
 import { Badge, type BadgeTone } from "../../components/Badge";
 import { formatBogotaNumericDateTime } from "../../lib/format";
-import { nacionalApi, type RunReadiness, type RunRecord } from "./nacionalApi";
+import { nacionalApi, type RunMode, type RunReadiness, type RunRecord } from "./nacionalApi";
 
 const checkTitles: Record<string, string> = {
   edge: "Edge dedicado abierto (puerto 9232)",
@@ -32,7 +32,7 @@ const errorText: Record<string, string> = {
 const stopText: Record<string, string> = {
   window_start_reached: "se alcanzó el inicio de la ventana",
   provider_end: "el proveedor no tiene más avisos",
-  page_budget: "se agotó el límite de páginas",
+  page_budget: "se alcanzó el tope de seguridad de páginas",
   provider_repeated_page: "el proveedor repitió una página",
 };
 
@@ -77,7 +77,11 @@ function RunResult({ run }: { run: RunRecord }) {
             superaron los filtros comerciales
           </p>
           {!!run.new_eligible?.length && (
-            <p className="small">Nuevos relevantes: {run.new_eligible.join(", ")}</p>
+            <p className="small">
+              Nuevos relevantes: {run.new_eligible.filter((k) => !k.startsWith("secop1:")).length}{" "}
+              SECOP II · {run.new_eligible.filter((k) => k.startsWith("secop1:")).length} SECOP I.
+              El descubrimiento no lee documentos: el análisis documental se autoriza aparte.
+            </p>
           )}
           {!!run.new_eligible?.length && (
             <>
@@ -95,6 +99,7 @@ function RunResult({ run }: { run: RunRecord }) {
       )}
       {terminal && coverage && (
         <p className="small">
+          {run.continuation_of ? "Continuación de la búsqueda anterior · " : ""}
           Periodo observado: {when(coverage.oldest_published_seen)} a{" "}
           {when(coverage.newest_published_seen)} · ventana solicitada desde{" "}
           {when(coverage.window_start)}
@@ -123,9 +128,15 @@ function RunResult({ run }: { run: RunRecord }) {
         (run.window_covered ? (
           <p className="small">La paginación alcanzó el inicio de la ventana de 3 días.</p>
         ) : (
-          <p className="notice" role="note">
-            La paginación no alcanzó el inicio de la ventana de 3 días: la ventana no quedó cubierta
-            completa.
+          <p className="notice" role="note" aria-label="Cobertura incompleta">
+            La paginación no alcanzó el inicio de la ventana de 3 días
+            {coverage?.covered_back_to
+              ? `: cubrió hasta ${when(coverage.covered_back_to)} y faltan ${coverage.uncovered_hours ?? "?"} h (${Math.round((coverage.uncovered_fraction ?? 0) * 100)} % de la ventana)`
+              : ""}
+            .
+            {coverage?.continuable
+              ? ` Puede continuar desde la página ${coverage.next_page} sin volver a consultar las ya leídas.`
+              : ""}
           </p>
         ))}
       {run.status === "detenida" && (
@@ -144,9 +155,16 @@ function RunResult({ run }: { run: RunRecord }) {
   );
 }
 
+const modeTitles: Record<RunMode, string> = {
+  full: "Confirmar búsqueda nacional y análisis documental",
+  discovery: "Confirmar solo descubrimiento",
+  continue: "Confirmar continuación del descubrimiento",
+};
+
 export function NacionalRun() {
   const client = useQueryClient();
   const [dialog, setDialog] = useState(false);
+  const [mode, setMode] = useState<RunMode>("full");
   const confirming = useRef(false);
   const status = useQuery({
     queryKey: ["nacional-run"],
@@ -176,11 +194,12 @@ export function NacionalRun() {
     previous.current = runState;
   }, [client, run?.panel_refreshed, runState]);
 
-  const open = () => {
+  const open = (chosen: RunMode) => {
     if (readiness.isPending || active) return;
+    setMode(chosen);
     setDialog(true);
     start.reset();
-    readiness.mutate();
+    readiness.mutate(chosen);
   };
   const cancel = () => {
     setDialog(false);
@@ -200,10 +219,29 @@ export function NacionalRun() {
       <button
         className="btn primary"
         disabled={active || readiness.isPending || start.isPending || dialog}
-        onClick={open}
+        onClick={() => open("full")}
       >
-        {active ? "Búsqueda nacional en curso…" : "Ejecutar búsqueda nacional"}
+        {active ? "Búsqueda nacional en curso…" : "Buscar y analizar"}
+      </button>{" "}
+      <button
+        className="btn"
+        disabled={active || readiness.isPending || start.isPending || dialog}
+        onClick={() => open("discovery")}
+      >
+        Solo descubrimiento
       </button>
+      {!active && run?.status === "finalizada" && run.coverage?.continuable && (
+        <>
+          {" "}
+          <button
+            className="btn"
+            disabled={readiness.isPending || start.isPending || dialog}
+            onClick={() => open("continue")}
+          >
+            Continuar descubrimiento (faltan {run.coverage.uncovered_hours} h)
+          </button>
+        </>
+      )}
       {dialog && (
         <div className="card" role="dialog" aria-modal="true" aria-label="Búsqueda nacional">
           {readiness.isPending && (
@@ -224,28 +262,50 @@ export function NacionalRun() {
                 a comprobar.
               </p>
               <Checklist readiness={readiness.data} />
-              <button className="btn sm" onClick={() => readiness.mutate()}>
+              <button className="btn sm" onClick={() => readiness.mutate(mode)}>
                 Volver a comprobar
               </button>
             </>
           )}
+          {readiness.data?.reason === "sin_descubrimiento_para_continuar" && (
+            <p role="alert">La última búsqueda ya cubrió su ventana; no hay nada que continuar.</p>
+          )}
           {readiness.data?.ready && config && (
             <>
-              <h2>Confirmar búsqueda nacional</h2>
+              <h2>{modeTitles[mode]}</h2>
               <Checklist readiness={readiness.data} />
               <ul>
                 <li>
                   Alcance: toda Colombia · {config.sources.join(" y ")} · perfil comercial vigente
                 </li>
-                <li>Ventana: últimos {config.recent_days} días desde el inicio de la corrida</li>
+                {mode === "continue" ? (
+                  <li>
+                    Misma ventana de la búsqueda anterior, desde la página {config.start_page}{" "}
+                    (faltaban {config.uncovered_hours} h); las páginas ya leídas no se consultan de
+                    nuevo
+                  </li>
+                ) : (
+                  <li>
+                    Ventana: últimos {config.recent_days} días desde el inicio de la corrida, leída
+                    hasta su inicio
+                  </li>
+                )}
                 <li>
-                  Límites: hasta {config.discovery_pages} páginas, {config.request_credits} créditos
-                  y {config.duration_seconds} segundos
+                  Tope de seguridad: {config.discovery_pages} páginas y {config.duration_seconds}{" "}
+                  segundos (unidades internas de control, no créditos de Licitaciones.info)
                 </li>
                 <li>
-                  Solo descubrimiento: sin inventarios, descargas, streaming ni envíos documentales
+                  Esta corrida solo descubre: no inventaría, no descarga, no hace streaming ni
+                  envíos documentales
                 </li>
               </ul>
+              {mode === "full" && (
+                <p className="notice info" role="note">
+                  Al terminar se le presentará de inmediato el análisis documental de los procesos
+                  nuevos (inventario, descarga de rectores y lectura), con la lista concreta y las
+                  operaciones externas, para que lo autorice con una sola confirmación.
+                </p>
+              )}
               <p className="small">
                 Esta confirmación autoriza una sola corrida; no se repite ni se programa.
               </p>

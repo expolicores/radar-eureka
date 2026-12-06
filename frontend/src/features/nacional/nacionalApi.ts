@@ -102,7 +102,13 @@ export type ProcessDetail = ProcessSummary & {
     warnings?: string[];
     indications?: { page?: number; document?: string; excerpt?: string }[];
     waivers?: { page?: number; document?: string; excerpt?: string }[];
-    primary_coverage?: { document: string; seen: number; total: number }[];
+    primary_coverage?: {
+      document: string;
+      seen: number;
+      total: number;
+      pending_pages?: number[];
+      stop_reason?: string | null;
+    }[];
     refresh?: { file: string; decision: string };
   };
   analysis_previous?: { file?: string; status?: string; finding?: string; method?: string };
@@ -167,6 +173,9 @@ export type RunCheck = {
   instruction?: string | null;
 };
 
+/** «full»: buscar y luego analizar; «discovery»: solo descubrimiento; «continue»: continuar. */
+export type RunMode = "full" | "discovery" | "continue";
+
 export type RunConfiguration = {
   scope: string;
   sources: string[];
@@ -175,6 +184,10 @@ export type RunConfiguration = {
   request_credits: number;
   duration_seconds: number;
   mode: string;
+  intent?: RunMode;
+  continuation_of?: string;
+  start_page?: number;
+  uncovered_hours?: number;
 };
 
 export type RunReadiness = {
@@ -184,6 +197,7 @@ export type RunReadiness = {
   configuration: RunConfiguration;
   confirmation_id?: string;
   confirmation_expires_seconds?: number;
+  reason?: string;
 };
 
 export type RunRecord = {
@@ -200,11 +214,21 @@ export type RunRecord = {
   error_codes?: string[];
   stop_reason?: string | null;
   stopped_by?: string;
+  intent?: RunMode;
+  continuation_of?: string | null;
+  output_run?: string;
   coverage?: {
     window_start?: string;
     window_end?: string;
     oldest_published_seen?: string | null;
     newest_published_seen?: string | null;
+    pagination_depth_reached_window_start?: boolean;
+    covered_back_to?: string | null;
+    uncovered_hours?: number;
+    uncovered_fraction?: number;
+    pages_read?: number;
+    next_page?: number;
+    continuable?: boolean;
   } | null;
   window_covered?: boolean;
   notices_discovered?: number;
@@ -240,10 +264,13 @@ export type FlowItem = {
   deadline_at?: string | null;
   validity?: string;
   documents_status?: string;
-  stage?: "inventario" | "rector" | "inventario_secop1";
+  stage?: "inventario" | "rector" | "lectura" | "inventario_secop1" | "manual";
   reason?: string;
   batch?: number;
   commercial_priority?: string | null;
+  closing_soon?: boolean;
+  attachable?: boolean;
+  url?: string | null;
 };
 
 export type Secop1Lot = { source_run: string; constancias: string[]; items: FlowItem[] };
@@ -261,6 +288,8 @@ export type FlowPlan = {
     secop2_inventory_credits_max: number;
     secop2_inventory_credits_expected?: number;
     secop2_document_downloads_max: number;
+    secop2_inventory_processes?: number;
+    secop2_rereadings?: number;
     secop1_inventory_processes: number;
     secop1_inventory_lots: number;
     secop1_inventory_credits_max: number;
@@ -270,6 +299,7 @@ export type FlowPlan = {
   deferred: FlowItem[];
   manual: FlowItem[];
   excluded: FlowItem[];
+  urgent?: FlowItem[];
   counts: {
     pending_eligible: number;
     automatic: number;
@@ -279,6 +309,8 @@ export type FlowPlan = {
     excluded: number;
     batches?: number;
     secop1_inventory?: number;
+    urgent?: number;
+    by_source?: Record<string, number>;
   };
   excluded_by_reason: Record<string, number>;
   limits: Record<string, number>;
@@ -306,8 +338,12 @@ export type FlowStep = {
 
 export type FlowRecord = {
   flow_id: string;
-  status: "ejecutando" | "finalizada" | "detenida" | "pausada";
+  status: "ejecutando" | "finalizada" | "detenida" | "pausada" | "cancelada";
   pause_reason?: string;
+  cancel_requested_at?: string;
+  manual_rejection?: string;
+  secop1_skipped?: { source_run: string; constancias: string[]; reason: string }[];
+  unresolved?: { count: number; by_reason: Record<string, number> };
   current_batch?: number;
   batch_results?: { batch: number; outcomes: FlowRecord["outcomes"] }[];
   started_at: string;
@@ -375,8 +411,28 @@ export const nacionalApi = {
       headers: writeHeaders,
       body: JSON.stringify({ confirmation_id: confirmationId }),
     }),
-  runReadiness: () =>
-    call<RunReadiness>("/run/readiness", { method: "POST", headers: writeHeaders, body: "{}" }),
+  documentsCancel: () =>
+    call<{ accepted: boolean }>("/documents/cancel", {
+      method: "POST",
+      headers: writeHeaders,
+      body: "{}",
+    }),
+  /** Documento rector aportado por el operador: PDF en bruto, validado por el servidor. */
+  documentsAttach: (key: string, file: Blob) =>
+    call<{ started: boolean; reason?: string; flow_id?: string }>(
+      `/documents/manual?key=${encodeURIComponent(key)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/pdf", "X-Eureka-Nacional": "1" },
+        body: file,
+      },
+    ),
+  runReadiness: (mode: RunMode = "full") =>
+    call<RunReadiness>("/run/readiness", {
+      method: "POST",
+      headers: writeHeaders,
+      body: JSON.stringify({ mode }),
+    }),
   runStart: (confirmationId: string) =>
     call<{ started: boolean; run_id?: string }>("/run/start", {
       method: "POST",

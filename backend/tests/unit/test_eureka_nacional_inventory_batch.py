@@ -290,7 +290,7 @@ def test_retry_plan_has_its_own_limits_name_and_prior_attempts(tmp_path):
     )
 
 
-@pytest.mark.parametrize(("credits", "seconds"), [(31, 120), (10, 361), (0, 120)])
+@pytest.mark.parametrize(("credits", "seconds"), [(102, 120), (10, 901), (0, 120)])
 def test_retry_limits_never_exceed_the_authorized_maximum(tmp_path, credits, seconds):
     two_process_run(tmp_path)
 

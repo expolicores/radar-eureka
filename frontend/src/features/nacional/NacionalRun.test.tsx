@@ -12,9 +12,9 @@ const configuration = {
   scope: "nacional",
   sources: ["SECOP I", "SECOP II"],
   recent_days: 3,
-  discovery_pages: 18,
-  request_credits: 30,
-  duration_seconds: 360,
+  discovery_pages: 80,
+  request_credits: 90,
+  duration_seconds: 900,
   mode: "discovery_only",
 };
 const okChecks = ["edge", "tabs", "marker", "preflight", "session"].map((name) => ({
@@ -96,7 +96,7 @@ it("blocks the run and shows instructions when the session is not ready", async 
   });
   renderWithProviders(<NacionalRun />);
 
-  await userEvent.click(await screen.findByRole("button", { name: "Ejecutar búsqueda nacional" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Buscar y analizar" }));
 
   expect(await screen.findByText("El navegador no está listo")).toBeInTheDocument();
   expect(screen.getByText(/Pase a mano el listado de Contratos/)).toBeInTheDocument();
@@ -112,12 +112,18 @@ it("cancelling the confirmation never starts a run", async () => {
   });
   renderWithProviders(<NacionalRun />);
 
-  await userEvent.click(await screen.findByRole("button", { name: "Ejecutar búsqueda nacional" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Buscar y analizar" }));
   expect(
-    await screen.findByText(/hasta 18 páginas, 30 créditos y 360 segundos/),
+    await screen.findByText(/Tope de seguridad: 80 páginas y 900 segundos/),
   ).toBeInTheDocument();
   expect(screen.getByText(/últimos 3 días/)).toBeInTheDocument();
-  expect(screen.getByText(/sin inventarios, descargas, streaming/)).toBeInTheDocument();
+  expect(screen.getByText(/no inventaría, no descarga/)).toBeInTheDocument();
+  // «Buscar y analizar» announces the document analysis that will be offered afterwards.
+  expect(
+    screen.getByText(/se le presentará de inmediato el análisis documental/),
+  ).toBeInTheDocument();
+  expect(posts(fetchMock, "/run/readiness").length).toBeGreaterThan(0);
+  expect(await posts(fetchMock, "/run/readiness")[0]![0].clone().json()).toEqual({ mode: "full" });
   await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
 
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -142,7 +148,7 @@ it("a double click on confirm sends a single start with only the confirmation id
   });
   renderWithProviders(<NacionalRun />);
 
-  await userEvent.click(await screen.findByRole("button", { name: "Ejecutar búsqueda nacional" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Buscar y analizar" }));
   const confirm = await screen.findByRole("button", { name: "Confirmar ejecución" });
   await userEvent.dblClick(confirm);
 
@@ -181,7 +187,7 @@ it("a server conflict is reported without retrying", async () => {
   });
   renderWithProviders(<NacionalRun />);
 
-  await userEvent.click(await screen.findByRole("button", { name: "Ejecutar búsqueda nacional" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Buscar y analizar" }));
   await userEvent.click(await screen.findByRole("button", { name: "Confirmar ejecución" }));
 
   expect(
@@ -214,7 +220,7 @@ it("a finished run shows counts and never claims an uncovered window", async () 
   expect(screen.getByText(/créditos: 2/)).toBeInTheDocument();
   expect(screen.getByText(/no alcanzó el inicio de la ventana de 3 días/)).toBeInTheDocument();
   expect(
-    screen.queryByText(/alcanzó el inicio de la ventana de 3 días\.$/),
+    screen.queryByText("La paginación alcanzó el inicio de la ventana de 3 días."),
   ).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Ver el nuevo" })).toHaveAttribute(
     "href",
@@ -310,4 +316,69 @@ it("an abnormal delay during business hours is an alert", async () => {
   expect(alert).toHaveAttribute("role", "alert");
   expect(alert).toHaveTextContent("Atraso anormal del feed.");
   expect(alert).toHaveTextContent("podría estar pendiente de actualización");
+});
+
+it("reports the uncovered part of the window and offers to continue from the next page", async () => {
+  const partial = {
+    ...finished,
+    output_run: "en01-m1fwa9jv",
+    coverage: {
+      ...finished.coverage,
+      pagination_depth_reached_window_start: false,
+      covered_back_to: "2026-12-02T14:44-05:00",
+      uncovered_hours: 3,
+      uncovered_fraction: 0.041,
+      next_page: 19,
+      continuable: true,
+    },
+  };
+  const fetchMock = mockApi((path) => {
+    if (path === "/api/nacional/run/status") return { body: { active: false, run: partial } };
+    if (path === "/api/nacional/run/readiness")
+      return {
+        body: {
+          ...ready,
+          configuration: {
+            ...configuration,
+            intent: "continue",
+            continuation_of: "en01-m1fwa9jv",
+            start_page: 19,
+            uncovered_hours: 3,
+          },
+        },
+      };
+    return undefined;
+  });
+  renderWithProviders(<NacionalRun />);
+
+  const note = await screen.findByRole("note", { name: "Cobertura incompleta" });
+  expect(note).toHaveTextContent("faltan 3 h (4 % de la ventana)");
+  expect(note).toHaveTextContent("desde la página 19");
+  expect(screen.getByText(/se alcanzó el tope de seguridad de páginas/)).toBeInTheDocument();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Continuar descubrimiento (faltan 3 h)" }),
+  );
+
+  expect(await screen.findByText(/desde la página 19/, { selector: "li" })).toBeInTheDocument();
+  expect(await posts(fetchMock, "/run/readiness")[0]![0].clone().json()).toEqual({
+    mode: "continue",
+  });
+  expect(posts(fetchMock, "/run/start")).toHaveLength(0);
+});
+
+it("discovery only is a secondary, clearly identified option", async () => {
+  const fetchMock = mockApi((path) => {
+    if (path === "/api/nacional/run/status") return { body: { active: false, run: null } };
+    if (path === "/api/nacional/run/readiness") return { body: ready };
+    return undefined;
+  });
+  renderWithProviders(<NacionalRun />);
+
+  await userEvent.click(await screen.findByRole("button", { name: "Solo descubrimiento" }));
+
+  expect(await screen.findByText("Confirmar solo descubrimiento")).toBeInTheDocument();
+  expect(screen.queryByText(/se le presentará de inmediato/)).not.toBeInTheDocument();
+  expect(await posts(fetchMock, "/run/readiness")[0]![0].clone().json()).toEqual({
+    mode: "discovery",
+  });
 });

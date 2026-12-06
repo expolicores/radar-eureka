@@ -187,7 +187,14 @@ def preview_plan(source, document_ids, *, stage3=None, max_bytes_by_document=Non
 
 
 def build_plan(
-    source, target, document_ids, expected_sha256, *, stage3=None, max_bytes_by_document=None
+    source,
+    target,
+    document_ids,
+    expected_sha256,
+    *,
+    stage3=None,
+    max_bytes_by_document=None,
+    secop1_queue=True,
 ):
     items, digest, processes, inventories, completeness = preview_plan(
         source, document_ids, stage3=stage3, max_bytes_by_document=max_bytes_by_document
@@ -245,7 +252,7 @@ def build_plan(
         for i in items
         if i["source"] == "secop1"
     ]
-    if queue_items:
+    if queue_items and secop1_queue:
         for item in queue_items:
             if secop1.acquisition_size_check(item)[0]:
                 raise ValueError("Documento SECOP I sobre el limite de tamano mostrado.")
@@ -378,6 +385,12 @@ def _held_receipts(plan, source, target):
     for run in (source, target, *siblings):
         for key, record in secop1.load_receipts(run).items():
             receipts.setdefault(key, (run, record))
+    # A document held by another run (for instance an Edge streaming run) is the same
+    # DocumentId; its bytes are verified by SHA-256 before any reading.
+    for run in sorted(target.parent.glob("en01-*")):
+        if run.is_dir() and run not in (source, target, *siblings):
+            for key, record in secop1.load_receipts(run).items():
+                receipts.setdefault(key, (run, record))
     return receipts
 
 
@@ -527,6 +540,7 @@ def analyze(target, expected_sha256, *, runner, settings, budget):
                 "validation_reading": reading,
                 "finding": finding,
                 "unresolved_dependencies": unresolved,
+                "reading_policy": secop1.READING_STRATEGY,
                 "documents": [
                     {
                         k: d.get(k)
@@ -539,6 +553,7 @@ def analyze(target, expected_sha256, *, runner, settings, budget):
                             "pages_seen",
                             "pending_pages",
                             "ocr_pages",
+                            "ocr_stop_reason",
                             "receipt_run",
                             "validation_gap",
                             "stored_role",

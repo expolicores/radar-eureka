@@ -626,7 +626,15 @@ def test_uncertain_partial_reading_needs_attention_with_clause_and_missing_docum
 
     focus = only["attention"]
     assert focus["signal"] == "Incertidumbre"
-    assert focus["coverage"] == [{"document": "Invitación pública", "seen": 9, "total": 11}]
+    assert focus["coverage"] == [
+        {
+            "document": "Invitación pública",
+            "seen": 9,
+            "total": 11,
+            "pending_pages": [3, 5],  # which pages are missing is recorded
+            "stop_reason": None,
+        }
+    ]
     assert "9 de 11 páginas" in focus["reason"]
     assert focus["missing_documents"] == ["Anexo 01 requisitos"]
     assert focus["clauses"] == [

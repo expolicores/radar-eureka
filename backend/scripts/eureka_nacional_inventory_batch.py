@@ -29,8 +29,11 @@ ATTEMPTS_FILE = "inventory_attempts.json"
 INVENTORY_KEYS = ("idContrato", "id_fuente_contract", "idUltimaFase")
 MAX_PROCESSES = 10
 INVENTORY_PAGE_LIMIT = 10  # existing fetch_inventory ceiling per process
-CREDIT_LIMIT = 30
-DURATION_SECONDS = 360
+# Internal processing-control units (not provider money). The hard limit of a plan is its own
+# worst case (bootstrap + the per-process page ceiling), so it never cuts a planned inventory
+# short; it still bounds a runaway loop. The duration guard scales the same way.
+CREDIT_LIMIT = 1 + INVENTORY_PAGE_LIMIT * MAX_PROCESSES
+DURATION_SECONDS = 900
 PREFLIGHT_MAX_AGE = timedelta(minutes=15)
 BUDGET_STOPS = frozenset({"request_budget", "duration_budget"})
 SESSION_STOPS = frozenset({"session_expired", "invalid_tab"})
@@ -109,12 +112,16 @@ def build_plan(
     recent_days,
     identities,
     *,
-    credit_limit=CREDIT_LIMIT,
+    credit_limit=None,
     duration_seconds=DURATION_SECONDS,
     suffix=None,
 ):
+    if credit_limit is None:
+        credit_limit = 1 + INVENTORY_PAGE_LIMIT * len(identities)
     if not 1 <= credit_limit <= CREDIT_LIMIT or not 30 <= duration_seconds <= DURATION_SECONDS:
-        raise ValueError("Limites fuera del maximo autorizado (30 creditos, 360 s).")
+        raise ValueError(
+            f"Limites fuera del maximo autorizado ({CREDIT_LIMIT} unidades, {DURATION_SECONDS} s)."
+        )
     if suffix is not None and not (suffix.isalnum() and suffix == suffix.lower()):
         raise ValueError("Sufijo invalido.")
     source = root / source_run
@@ -362,7 +369,7 @@ def main(argv=None):
     p_plan.add_argument("source_run")
     p_plan.add_argument("--recent-days", type=int, required=True)
     p_plan.add_argument("--identity", action="append", required=True)
-    p_plan.add_argument("--credit-limit", type=int, default=CREDIT_LIMIT)
+    p_plan.add_argument("--credit-limit", type=int, default=None)
     p_plan.add_argument("--duration-seconds", type=int, default=DURATION_SECONDS)
     p_plan.add_argument("--suffix")
     p_pre = sub.add_parser("preflight")

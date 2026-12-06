@@ -103,7 +103,9 @@ def test_deferred_from_a_started_flow_survive_a_new_search_and_keep_their_dates(
     plan = flows.build_plan(result, NOW)
     planned = [i["key"] for i in plan["items"]]
     assert set(planned[:4]) == {f"CO1.NTC.{n}" for n in range(9, 13)}  # before new ones
-    assert len(planned) == 8
+    # One authorization covers the whole eligible set, in technical batches of eight.
+    assert len(planned) == 17
+    assert [i["batch"] for i in plan["items"]] == [1] * 8 + [2] * 8 + [3]
 
 
 def test_the_lot_proposal_deferred_list_also_counts(tmp_path):

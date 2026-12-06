@@ -76,12 +76,15 @@ DURATION_SECONDS = 360
 EXPLORATORY_PROCESSES = 15
 # Discovery-only: session probe and feed pages, then selection; never inventories,
 # documents, streaming or SECOP I acquisition.
-DISCOVERY_ONLY_CREDITS = 30
-DISCOVERY_ONLY_SECONDS = 360
 EXPLORATORY_DISCOVERY_PAGES = 8
-# Only --discovery-only may read up to 18 feed pages (probe + 18 <= 30 credits); it stops
-# early once a page lies past the start of the requested publication window.
-DISCOVERY_ONLY_MAX_PAGES = 18
+# --discovery-only reads feed pages until a page lies past the start of the requested window
+# (or the provider ends). The page ceiling only guards against a runaway loop: a 72-hour
+# national window currently needs about 20 pages. If it is still reached, the coverage says
+# which part of the window stayed uncovered and --continue-discovery resumes from the next
+# page with the same window, without requesting the pages already read.
+DISCOVERY_ONLY_MAX_PAGES = 80
+DISCOVERY_ONLY_CREDITS = DISCOVERY_ONLY_MAX_PAGES + 10  # session probe + pages (internal units)
+DISCOVERY_ONLY_SECONDS = 900
 WINDOW_START_SHARE = 0.9
 WINDOW_START_MIN_DATED = 10
 EXPLORATORY_DOCUMENTS = 24
@@ -218,6 +221,30 @@ def load_analyzed_secop_ids(root, run_names):
     return frozenset(ids)
 
 
+def reliable_moment(value, tzinfo):
+    """Publication moment usable for coverage, or None. Date-only provider values (00:00)
+    are excluded: they would place a notice hours before its real publication."""
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    moment = moment if moment.tzinfo else moment.replace(tzinfo=tzinfo)
+    if (moment.hour, moment.minute, moment.second) == (0, 0, 0):
+        return None
+    return moment
+
+
+def page_bounds(page_dates, tzinfo):
+    """Oldest and newest reliable publication moments of one feed page."""
+    moments = [m for m in (reliable_moment(p.get("published_at"), tzinfo) for p in page_dates) if m]
+    if not moments:
+        return {"oldest_reliable": None, "newest_reliable": None}
+    return {
+        "oldest_reliable": min(moments).isoformat(timespec="minutes"),
+        "newest_reliable": max(moments).isoformat(timespec="minutes"),
+    }
+
+
 def page_window(page_dates, recent_days, now):
     """Whether a feed page already lies past the start of the publication window.
 
@@ -304,25 +331,61 @@ def require_session_ready(page, profile_id):
 
 def coverage_summary(discovery, now, recent_days):
     """Separate pagination depth, newest notice and the interval without observed notices.
-    Never asserts a provider delay: an empty interval may be low activity (weekends)."""
+
+    Depth is reached only when the runner stopped at the window start or the provider end,
+    or when the last page read already holds reliable moments at or before the window
+    start. Date-only values (00:00) never prove depth: on 05-12 they made a run that stopped
+    on its page ceiling look complete. When depth is not reached, the uncovered part of the
+    window (hours and fraction) and the next page to continue from are reported. Never
+    asserts a provider delay: an empty interval may be low activity (weekends)."""
     window_start = now - timedelta(days=recent_days)
-    published = []
-    for process in discovery.get("processes", []):
-        try:
-            moment = datetime.fromisoformat(str(process.get("published_at")))
-        except ValueError:
-            continue
-        published.append(moment if moment.tzinfo else moment.replace(tzinfo=now.tzinfo))
+    published = [
+        m
+        for m in (
+            reliable_moment(p.get("published_at"), now.tzinfo)
+            for p in discovery.get("processes", [])
+        )
+        if m
+    ]
     newest = max(published) if published else None
-    oldest = min(published) if published else None
-    depth_reached = discovery.get("stop_reason") in {"window_start_reached", "provider_end"} or (
-        oldest is not None and oldest <= window_start
+    pages = discovery.get("pages") or []
+    last = pages[-1] if pages else {}
+    if "oldest_reliable" in last:
+        tail = reliable_moment(last.get("oldest_reliable"), now.tzinfo)
+        tail_basis = "ultima_pagina"
+    else:
+        # Older runs did not record page bounds: the last page-size rows in feed order.
+        rows = discovery.get("processes", [])[-DISCOVERY_PAGE_SIZE:]
+        moments = [
+            m for m in (reliable_moment(r.get("published_at"), now.tzinfo) for r in rows) if m
+        ]
+        tail = min(moments) if moments else None
+        tail_basis = "ultimas_filas_en_orden_del_feed"
+    stop = discovery.get("stop_reason")
+    depth_reached = stop in {"window_start_reached", "provider_end"} or (
+        tail is not None and tail <= window_start
     )
+    window_hours = recent_days * 24
+    uncovered = (
+        0.0 if depth_reached or tail is None else (tail - window_start).total_seconds() / 3600
+    )
+    if not depth_reached and tail is None:
+        uncovered = float(window_hours)
+    next_page = (max((p.get("page") or 0) for p in pages) + 1) if pages else 1
     return {
         "window_start": window_start.isoformat(timespec="minutes"),
         "window_end": now.isoformat(timespec="minutes"),
         "pagination_depth_reached_window_start": bool(depth_reached),
-        "oldest_published_seen": oldest.isoformat(timespec="minutes") if oldest else None,
+        "covered_back_to": tail.isoformat(timespec="minutes") if tail else None,
+        "covered_back_to_basis": tail_basis,
+        "uncovered_hours": round(max(0.0, uncovered), 1),
+        "uncovered_fraction": round(min(1.0, max(0.0, uncovered) / window_hours), 3),
+        "pages_read": len(pages),
+        "next_page": next_page,
+        "continuable": not depth_reached and stop == "page_budget",
+        "oldest_published_seen": min(published).isoformat(timespec="minutes")
+        if published
+        else None,
         "newest_published_seen": newest.isoformat(timespec="minutes") if newest else None,
         "interval_without_observed_notices_hours": round((now - newest).total_seconds() / 3600, 1)
         if newest
@@ -357,10 +420,14 @@ def discover(client, args, now, discovery, profile, locations):
         "modality_rows": 0,
     }
     discovery["provider_fields"] = provider_fields
+    start_page = getattr(args, "start_page", 1)
+    known = getattr(args, "known_keys", frozenset())
+    if getattr(args, "continuation_of", None):
+        discovery.update(continuation_of=args.continuation_of, start_page=start_page)
     try:
-        for page in range(1, args.discovery_pages + extra_pages + 1):
+        for page in range(start_page, start_page + args.discovery_pages + extra_pages):
             if (
-                page > args.discovery_pages
+                page >= start_page + args.discovery_pages
                 and len(select_processes(candidates, args, now, {}, profile)) >= args.processes
             ):
                 discovery["stop_reason"] = "eligible_target_reached"
@@ -412,6 +479,10 @@ def discover(client, args, now, discovery, profile, locations):
                 provider_fields["modality_rows"] += isinstance(modality, str) and bool(
                     modality.strip()
                 )
+                if key in known:
+                    # Already recorded by the run this one continues: never counted twice.
+                    discovery["duplicates"] += 1
+                    continue
                 if key in candidates:
                     discovery["duplicates"] += 1
                     existing = candidates[key]
@@ -444,6 +515,7 @@ def discover(client, args, now, discovery, profile, locations):
                 if kind == "secop1" and getattr(args, "include_secop1", False):
                     process["phase_explicit_null"] = secop1.phase_is_explicit_null(row)
                 candidates[key] = process
+            page_entry.update(page_bounds(page_dates, now.tzinfo))
             if not rows or page * DISCOVERY_PAGE_SIZE >= int(body["count"]):
                 discovery["stop_reason"] = "provider_end"
                 break
@@ -457,6 +529,48 @@ def discover(client, args, now, discovery, profile, locations):
     finally:
         sample = select_processes(candidates, args, now, discovery, profile)
     return sample
+
+
+def discovery_chain(root, name):
+    """The original discovery run and every continuation of it, oldest first."""
+    if not re.fullmatch(r"en01-[a-z0-9_]+", name or ""):
+        raise ValueError("Nombre de corrida invalido.")
+    data = json.loads((root / name / "processes.json").read_text(encoding="utf-8"))
+    origin = data.get("continuation_of") or name
+    chain = []
+    for run in sorted(root.glob("en01-*")):
+        path = run / "processes.json"
+        if not path.is_file():
+            continue
+        try:
+            item = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if isinstance(item, dict) and (run.name == origin or item.get("continuation_of") == origin):
+            chain.append((run.name, item))
+    if not any(run == origin for run, _ in chain):
+        raise ValueError("Corrida original no encontrada.")
+    return origin, chain
+
+
+def prepare_continuation(args, root):
+    """Same window (original start), next unread page, and the identities already recorded."""
+    origin, chain = discovery_chain(root, args.continue_discovery)
+    first = next(item for run, item in chain if run == origin)
+    if first.get("mode") != "discovery_only" or not first.get("cutoff"):
+        raise ValueError("Solo se continua un descubrimiento nacional.")
+    if (first.get("geography") or {}).get("scope") == "departments":
+        raise ValueError("Una comprobacion departamental no se continua.")
+    pages = [p.get("page") or 0 for _, item in chain for p in item.get("pages") or []]
+    args.start_page = max(pages, default=0) + 1
+    args.recent_days = int(first.get("recent_days") or args.recent_days)
+    args.continuation_of = origin
+    args.known_keys = frozenset(
+        process_identity(p) or p.get("process_reference")
+        for _, item in chain
+        for p in item.get("processes") or []
+    )
+    return datetime.fromisoformat(first["cutoff"])
 
 
 def round_robin(buckets, limit):
@@ -1839,7 +1953,14 @@ def main(argv=None):
     parser.add_argument(
         "--discovery-only",
         action="store_true",
-        help="Solo sesion, feed y seleccion (30 creditos); sin inventarios ni descargas.",
+        help="Solo sesion, feed y seleccion hasta el inicio de la ventana; sin inventarios ni "
+        "descargas.",
+    )
+    parser.add_argument(
+        "--continue-discovery",
+        metavar="CORRIDA",
+        help="Continuar el descubrimiento de una corrida desde la pagina siguiente a la ultima "
+        "leida, con la misma ventana y sin volver a consultar sus paginas.",
     )
     parser.add_argument(
         "--edge-stream-fallback",
@@ -1974,6 +2095,8 @@ def main(argv=None):
         or args.conditional_extra_feed_pages
     ):
         parser.error("--discovery-only no combina reanudacion, recuperacion ni descargas.")
+    if args.continue_discovery and not args.discovery_only:
+        parser.error("--continue-discovery requiere --discovery-only.")
     if args.secop1_processes is not None and not args.include_secop1:
         parser.error("--secop1-processes requiere --include-secop1.")
     if args.include_secop1 and args.resume_inventory_from:
@@ -2010,6 +2133,9 @@ def main(argv=None):
             return recover_secop1_main(args, profile_id)
         profile = load_commercial_profile(args.commercial_profile)
         locations, args.geography_scope = load_geography(args.geography)
+        started_at = None
+        if args.continue_discovery:
+            started_at = prepare_continuation(args, OUTPUT_ROOT)
         from playwright.sync_api import sync_playwright
 
         if OUTPUT_ROOT.resolve() != OUTPUT_ROOT:
@@ -2047,6 +2173,7 @@ def main(argv=None):
                 output,
                 profile=profile,
                 locations=locations,
+                now=started_at,
             )
     except ProfileConfigurationError as error:
         print(f"EN-01: {error}")

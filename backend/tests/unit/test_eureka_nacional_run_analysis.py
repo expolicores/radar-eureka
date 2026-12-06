@@ -34,26 +34,37 @@ def run_plan(records):
     return flows.build_plan(panel_of(records), NOW, "run")
 
 
-def test_up_to_three_batches_of_eight_ordered_by_closing_day_then_priority_a():
+def test_one_authorization_covers_the_whole_set_in_batches_of_eight():
     records = [new(n, hours=40 + n, priority="B" if n % 2 else "A") for n in range(1, 31)]
     plan = run_plan(records)
 
-    assert len(plan["items"]) == 24
-    assert plan["batches"] == 3
-    assert [sum(i["batch"] == b for i in plan["items"]) for b in (1, 2, 3)] == [8, 8, 8]
-    assert len(plan["deferred"]) == 6
+    # The whole finite set (30) is authorized at once, processed in technical batches.
+    assert len(plan["items"]) == 30
+    assert plan["batches"] == 4
+    assert [sum(i["batch"] == b for i in plan["items"]) for b in (1, 2, 3, 4)] == [8, 8, 8, 6]
+    assert plan["deferred"] == []
     # Same closing day: A before B.
     first_day = [
         i for i in plan["items"] if i["deadline_at"][:10] == plan["items"][0]["deadline_at"][:10]
     ]
     priorities = [i["commercial_priority"] for i in first_day]
     assert priorities == sorted(priorities)
-    assert plan["authorized"]["secop2_processes"] == 24
-    assert plan["authorized"]["secop2_document_downloads_max"] == 24
-    assert plan["authorized"]["secop2_inventory_credits_max"] == 3 * 30
+    assert plan["authorized"]["secop2_processes"] == 30
+    assert plan["authorized"]["secop2_document_downloads_max"] == 30
+    # Each technical batch: one bootstrap plus the per-process inventory page ceiling.
+    assert plan["authorized"]["secop2_inventory_credits_max"] == 3 * (1 + 10 * 8) + (1 + 10 * 6)
+    assert plan["authorized"]["secop2_inventory_credits_expected"] == 3 * 17 + 13
 
 
-def test_run_scope_excludes_reviewed_analysed_over_budget_and_closing_soon():
+def test_the_authorization_ceiling_is_only_a_runaway_guard(monkeypatch):
+    monkeypatch.setattr(flows, "AUTHORIZATION_CEILING", 10)
+    plan = run_plan([new(n) for n in range(1, 13)])
+
+    assert len(plan["items"]) == 10
+    assert {d["reason"] for d in plan["deferred"]} == {"limite_de_seguridad_de_la_autorizacion"}
+
+
+def test_run_scope_excludes_reviewed_analysed_over_budget_and_closed_but_puts_urgent_first():
     records = [
         new(1),
         new(2, human={**NO_HUMAN, "reviewed": True}),
@@ -65,13 +76,18 @@ def test_run_scope_excludes_reviewed_analysed_over_budget_and_closing_soon():
     plan = run_plan(records)
     excluded = {e["key"]: e["reason"] for e in plan["excluded"]}
 
-    assert [i["key"] for i in plan["items"]] == ["CO1.NTC.1"]
+    # Closing within 6 h: never excluded silently, it goes first and is listed as urgent.
+    assert [i["key"] for i in plan["items"]] == ["CO1.NTC.5", "CO1.NTC.1"]
+    assert plan["items"][0]["closing_soon"] is True
+    assert [(u["key"], u["reason"]) for u in plan["urgent"]] == [
+        ("CO1.NTC.5", "en_esta_autorizacion")
+    ]
+    assert plan["urgent"][0]["url"]
     assert excluded == {
         "CO1.NTC.2": "revision_humana_registrada",
         "CO1.NTC.3": "evidencia_documental_ya_disponible",
         "CO1.NTC.4": "cuantia_igual_o_superior_al_limite",
-        "CO1.NTC.5": "cierre_inminente",
-        "CO1.NTC.6": "cierre_inminente",
+        "CO1.NTC.6": "cerrado",
     }
 
 
@@ -95,12 +111,13 @@ def test_secop1_without_inventory_goes_to_inventory_lots_of_five():
     assert plan["needs_session"] is True
 
 
-def test_more_than_three_secop1_lots_stay_deferred():
+def test_every_secop1_without_inventory_enters_the_authorization_in_lots_of_five():
     secop1 = [new(14853000 + n, source="secop1") for n in range(17)]
     plan = run_plan(secop1)
 
-    assert sum(len(lot["constancias"]) for lot in plan["secop1_lots"]) == 15
-    assert len(plan["deferred"]) == 2
+    assert [len(lot["constancias"]) for lot in plan["secop1_lots"]] == [5, 5, 5, 2]
+    assert plan["deferred"] == []
+    assert plan["authorized"]["secop1_inventory_credits_max"] == 17
 
 
 # ---------------------------------------------------------------- execution

@@ -622,3 +622,79 @@ pendientes. El flujo:
 «Detener» aborta en cualquier momento. Los documentos ya intentados no se
 repiten. Lo no atendido queda pendiente. Ya no hace falta crear archivos de
 bandera a mano.
+
+## 14. Prioridad operativa: análisis documental efectivo (desde el 05-12)
+
+La corrida del 05-12 (`en01-m1fwa9jv`) halló 540 avisos y 195 nuevos elegibles
+(108 SECOP II y 87 SECOP I), pero solo se ejecutó el **descubrimiento**: 18
+páginas, 20 unidades, 95 s, sin inventarios, descargas ni OCR. El análisis
+documental era otra acción que nunca se lanzó. Además la interfaz mostraba la
+ventana como cubierta (fechas solo-día a las 00:00 en las páginas 12-13), aunque
+la corrida paró por el tope de páginas: faltaron unas 3 h (4 %), del 02-12
+11:47 al 02-12 14:44.
+
+Diagnóstico sin conexión de cualquier corrida:
+
+```powershell
+& $py scripts\eureka_nacional_run_diagnosis.py en01-m1fwa9jv
+```
+
+### 14.1 Flujo desde la interfaz
+
+1. **«Buscar y analizar»** (botón principal). Descubre la ventana completa y, al
+   terminar, muestra de inmediato **«Revisar y autorizar el análisis»**.
+2. La vista previa lista el **conjunto finito** de la corrida: todos los SECOP II
+   automáticos y todos los SECOP I a inventariar, junto con las operaciones
+   externas máximas. Una sola confirmación autoriza ese conjunto y nada más.
+3. El trabajo avanza en **lotes técnicos** de 8 (SECOP II) y de 5 (inventario
+   SECOP I). Se puede **cancelar**. Si la sesión requiere intervención, la
+   ejecución **se pausa**. Al volver a confirmar continúa sin repetir lo hecho.
+4. Al terminar se informan los procesos que **siguen sin lectura** y su motivo;
+   nunca se anuncia «terminado» sin esa lista.
+
+**«Solo descubrimiento»** queda como opción secundaria. Si la ventana no quedó
+cubierta, **«Continuar descubrimiento»** sigue desde la página siguiente, con la
+misma ventana y sin volver a consultar las páginas leídas.
+
+### 14.2 Límites internos retirados o convertidos en topes de seguridad
+
+| Antes | Ahora |
+|---|---|
+| 18 páginas / 30 unidades de descubrimiento | Hasta el inicio de la ventana; tope de seguridad de 80 páginas / 90 unidades / 900 s, con continuación |
+| 8 procesos y 3 lotes por confirmación | Todo el conjunto elegible por confirmación (tope de seguridad de 400), en lotes técnicos |
+| 3 lotes SECOP I de 5 | Todos los SECOP I sin inventario, en lotes de 5 |
+| Inventario: 30 unidades / 360 s por lote | El peor caso del propio lote (1 + 10 páginas por proceso) / 900 s |
+| OCR: 12 páginas + una ampliación de 12; 60 páginas / 360 s por ejecución | 12 páginas selectivas y ampliaciones de 12 hasta completar el rector o concluir; tope de seguridad de 144 páginas por documento y 1 200 páginas / 3 600 s por ejecución |
+| Cierre en menos de 6 h: excluido | Va primero y se muestra como urgente, con enlace al expediente |
+
+Las «unidades» son control interno del programa, no créditos de
+Licitaciones.info.
+
+### 14.3 Protecciones que permanecen
+
+- El inicio de sesión lo hace el operador, con comprobación pasiva antes de cada
+  lote; nunca se eluden autenticación ni CAPTCHA.
+- Un solo flujo a la vez, con bloqueo compartido y confirmación de un solo uso
+  ligada al hash del plan.
+- Documentos rectores de hasta 10 MiB y 12 s; un intento por documento, sin
+  reintentos.
+- Validación de tipo y hash de cada binario.
+- Detención ante errores graves.
+
+### 14.4 Documentos inaccesibles, pesados o no procesados
+
+Cada proceso muestra su motivo:
+
+- inventario pendiente;
+- inventariado: requiere adquisición asistida o aportar el rector;
+- rector inaccesible;
+- demasiado pesado;
+- lectura incompleta, con las páginas faltantes y la razón.
+
+En «Requieren intervención humana», el operador puede **aportar el PDF del
+rector**: lo descarga del expediente y lo carga. Se valida (firma PDF, marcador
+final, hasta 16 MiB en SECOP II y 10 MiB en SECOP I), se guarda por SHA-256 con
+`manual_provenance.json` y se analiza al instante sin conexión.
+
+Un rector ya descargado cuya lectura quedó parcial con la política anterior se
+**vuelve a leer** sin descargarlo.

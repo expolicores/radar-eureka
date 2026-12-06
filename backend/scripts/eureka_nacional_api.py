@@ -35,6 +35,7 @@ PREFIX = "/api/nacional"
 PAGE_SIZE = 25
 MAX_PAGE_SIZE = 100
 CSRF_HEADER = "X-Eureka-Nacional"
+MANUAL_UPLOAD_MAX = 16 * 1024 * 1024  # governing PDF attached by the operator
 VIEWS = ("new", "attention", "open", "validity_review", "history", "excluded")
 OLD_DOCUMENT_PENDING_CUTOFF = date(2026, 11, 26)
 OPERATIONAL_DOCUMENT_VIEWS = {"open", "validity_review"}
@@ -460,6 +461,11 @@ def make_handler(store, forbidden=(), runs=None, documents=None, secop1=None):
             body = self.small_body()
             if body is None:
                 return self.reply(HTTPStatus.BAD_REQUEST, {"detail": "Cuerpo inválido"})
+            if path == "/documents/cancel":
+                result = documents.cancel()
+                return self.reply(
+                    HTTPStatus.ACCEPTED if result["accepted"] else HTTPStatus.CONFLICT, result
+                )
             if path == "/documents/readiness":
                 # Only a server-defined scope can be chosen («pending» or «run»).
                 scope = body.get("scope") if body.get("scope") in {"pending", "run"} else "pending"
@@ -468,6 +474,28 @@ def make_handler(store, forbidden=(), runs=None, documents=None, secop1=None):
             result = documents.start(
                 body.get("confirmation_id") if isinstance(body, dict) else None
             )
+            status = HTTPStatus.ACCEPTED if result["started"] else HTTPStatus.CONFLICT
+            return self.reply(status, result)
+
+        def manual_document(self, params):
+            """Governing PDF attached by the operator: raw body, bounded size, local only."""
+            if documents is None or not self.local_request():
+                return self.reply(HTTPStatus.FORBIDDEN, {"detail": "Acción solo local"})
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self.reply(HTTPStatus.BAD_REQUEST, {"detail": "Cuerpo inválido"})
+            if not 0 < length <= MANUAL_UPLOAD_MAX:
+                return self.reply(
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    {"started": False, "reason": "supera_el_tamano_maximo"},
+                )
+            if (self.headers.get("Content-Type") or "").split(";")[0] != "application/pdf":
+                return self.reply(
+                    HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"started": False, "reason": "no_es_un_pdf"}
+                )
+            payload = self.rfile.read(length)
+            result = documents.attach_manual(params.get("key"), payload)
             status = HTTPStatus.ACCEPTED if result["started"] else HTTPStatus.CONFLICT
             return self.reply(status, result)
 
@@ -497,7 +525,8 @@ def make_handler(store, forbidden=(), runs=None, documents=None, secop1=None):
             if runs is None or not self.local_request():
                 return self.reply(HTTPStatus.FORBIDDEN, {"detail": "Acción solo local"})
             if path == "/run/readiness":
-                return self.reply(HTTPStatus.OK, runs.readiness())
+                body = self.small_body() or {}
+                return self.reply(HTTPStatus.OK, runs.readiness(str(body.get("mode") or "full")))
             try:
                 length = min(int(self.headers.get("Content-Length") or 0), 2_000)
                 body = json.loads(self.rfile.read(length) or b"{}")
@@ -509,15 +538,17 @@ def make_handler(store, forbidden=(), runs=None, documents=None, secop1=None):
             return self.reply(status, result)
 
         def do_POST(self):
-            path, _, _ = self.route()
+            path, params, _ = self.route()
             # Same-origin guard: browsers cannot send this custom header cross-site without
             # a CORS preflight, which this server never grants.
             if path is None or self.headers.get(CSRF_HEADER) != "1":
                 return self.reply(HTTPStatus.FORBIDDEN, {"detail": "Solicitud no permitida"})
             if path in {"/run/readiness", "/run/start"}:
                 return self.run_action(path)
-            if path in {"/documents/readiness", "/documents/start"}:
+            if path in {"/documents/readiness", "/documents/start", "/documents/cancel"}:
                 return self.documents_action(path)
+            if path == "/documents/manual":
+                return self.manual_document(params)
             if path in {
                 "/secop1/readiness",
                 "/secop1/start",
