@@ -341,6 +341,7 @@ export type FlowRecord = {
   status: "ejecutando" | "finalizada" | "detenida" | "pausada" | "cancelada";
   pause_reason?: string;
   cancel_requested_at?: string;
+  stop_after_batch_requested_at?: string;
   manual_rejection?: string;
   secop1_skipped?: { source_run: string; constancias: string[]; reason: string }[];
   unresolved?: { count: number; by_reason: Record<string, number> };
@@ -411,11 +412,11 @@ export const nacionalApi = {
       headers: writeHeaders,
       body: JSON.stringify({ confirmation_id: confirmationId }),
     }),
-  documentsCancel: () =>
+  documentsCancel: (afterBatch = false) =>
     call<{ accepted: boolean }>("/documents/cancel", {
       method: "POST",
       headers: writeHeaders,
-      body: "{}",
+      body: JSON.stringify(afterBatch ? { after_batch: true } : {}),
     }),
   /** Documento rector aportado por el operador: PDF en bruto, validado por el servidor. */
   documentsAttach: (key: string, file: Blob) =>

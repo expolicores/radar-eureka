@@ -482,6 +482,7 @@ class DocumentFlow:
         self.confirmations = {}
         self.active = None
         self.cancel_requested = False
+        self.stop_after_batch = False
 
     # ------------------------------------------------------------ plan and confirmation
 
@@ -547,14 +548,24 @@ class DocumentFlow:
 
     # ------------------------------------------------------------ execution
 
-    def cancel(self):
-        """Stop at the next safe point (between steps); what is done stays recorded."""
+    def cancel(self, after_batch=False):
+        """Stop at the next safe point: between steps, or (``after_batch``) once the current
+        technical batch is complete. What is done stays recorded."""
         with self.lock:
             if self.active is None:
                 return {"accepted": False, "reason": "sin_analisis_activo"}
-            self.cancel_requested = True
-            self.active["cancel_requested_at"] = now_iso()
+            if after_batch:
+                self.stop_after_batch = True
+                self.active["stop_after_batch_requested_at"] = now_iso()
+            else:
+                self.cancel_requested = True
+                self.active["cancel_requested_at"] = now_iso()
         return {"accepted": True}
+
+    def _stop_point(self, record):
+        """Batch boundary: honour «stop when the current batch is complete»."""
+        if self.stop_after_batch and record["batch_results"]:
+            raise CancelledError()
 
     def _step(self, record, name, argv=None, action=None, accept=(0,)):
         if self.cancel_requested:
@@ -590,21 +601,29 @@ class DocumentFlow:
         suffix = "ui" + record["flow_id"][2:8] + record["flow_id"][9:13]
         record["batch_results"] = []
         try:
-            # Closings within 6 h go first, whatever their source.
-            urgent_first = any(i.get("closing_soon") for i in plan["items"][:MAX_PROCESSES])
-            if plan.get("secop1_lots") and not urgent_first:
+            # The first SECOP II batch gives documentary results early; SECOP I inventory
+            # follows it, unless only SECOP I closes within 6 h (closings first, any source).
+            lots = plan.get("secop1_lots") or []
+            secop1_urgent = any(i.get("closing_soon") for lot in lots for i in lot["items"])
+            secop2_urgent = any(i.get("closing_soon") for i in plan["items"][:MAX_PROCESSES])
+            secop1_first = bool(lots) and (
+                not plan["items"] or (secop1_urgent and not secop2_urgent)
+            )
+            if secop1_first:
                 self._secop1_inventory(record, plan, suffix)
             for batch in range(1, (plan.get("batches") or 1) + 1):
                 items = [i for i in plan["items"] if i.get("batch", 1) == batch]
                 if not items:
                     continue
+                self._stop_point(record)
                 record["current_batch"] = batch
                 self._save(record)
                 self._batch(record, items, f"{suffix}b{batch}")
                 self._step(record, "panel", action=self._refresh_detail)
                 record["batch_results"].append({"batch": batch, "outcomes": self._outcomes(items)})
                 self._save(record)
-                if batch == 1 and urgent_first and plan.get("secop1_lots"):
+                if batch == 1 and lots and not secop1_first:
+                    self._stop_point(record)
                     self._secop1_inventory(record, plan, suffix)
             record["status"] = "finalizada"
         except CancelledError:
@@ -630,6 +649,7 @@ class DocumentFlow:
             with self.lock:
                 self.active = None
                 self.cancel_requested = False
+                self.stop_after_batch = False
                 self._lock_path().unlink(missing_ok=True)
 
     def _unresolved(self, record):
@@ -952,6 +972,7 @@ class DocumentFlow:
             with self.lock:
                 self.active = None
                 self.cancel_requested = False
+                self.stop_after_batch = False
                 self._lock_path().unlink(missing_ok=True)
 
     def _recent_days(self, source):

@@ -462,7 +462,7 @@ def make_handler(store, forbidden=(), runs=None, documents=None, secop1=None):
             if body is None:
                 return self.reply(HTTPStatus.BAD_REQUEST, {"detail": "Cuerpo inválido"})
             if path == "/documents/cancel":
-                result = documents.cancel()
+                result = documents.cancel(after_batch=body.get("after_batch") is True)
                 return self.reply(
                     HTTPStatus.ACCEPTED if result["accepted"] else HTTPStatus.CONFLICT, result
                 )

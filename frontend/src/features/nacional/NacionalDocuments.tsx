@@ -168,7 +168,7 @@ function FlowResult({ flow, active }: { flow: FlowRecord; active: boolean }) {
   const [label, tone] = flowStatus[flow.status];
   const client = useQueryClient();
   const cancel = useMutation({
-    mutationFn: nacionalApi.documentsCancel,
+    mutationFn: (afterBatch: boolean) => nacionalApi.documentsCancel(afterBatch),
     onSettled: () => void client.invalidateQueries({ queryKey: ["nacional-documents"] }),
   });
   const total = flow.plan.batches ?? 0;
@@ -187,9 +187,26 @@ function FlowResult({ flow, active }: { flow: FlowRecord; active: boolean }) {
           {flow.cancel_requested_at ? (
             "Cancelación solicitada: se detiene al terminar el paso actual."
           ) : (
-            <button className="btn sm" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
-              Cancelar análisis
-            </button>
+            <>
+              {flow.stop_after_batch_requested_at ? (
+                "Se detendrá al terminar el lote técnico actual. "
+              ) : (
+                <button
+                  className="btn sm"
+                  disabled={cancel.isPending}
+                  onClick={() => cancel.mutate(true)}
+                >
+                  Detener al terminar el lote
+                </button>
+              )}{" "}
+              <button
+                className="btn sm"
+                disabled={cancel.isPending}
+                onClick={() => cancel.mutate(false)}
+              >
+                Cancelar análisis
+              </button>
+            </>
           )}
         </p>
       )}

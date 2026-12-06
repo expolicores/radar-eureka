@@ -271,5 +271,29 @@ def test_secop1_inventory_stopped_by_session_pauses(tmp_path, monkeypatch):
     flow.start(flow.readiness("run")["confirmation_id"])
     result = wait(flow)
 
+    scripts = [s for s, _ in fake.calls]
     assert result["status"] == "pausada"
-    assert not any(s == "eureka_nacional_inventory_batch.py" for s, _ in fake.calls)
+    # The first SECOP II batch goes first; the SECOP I inventory pause stops what follows.
+    assert scripts.index("eureka_nacional_inventory_batch.py") < scripts.index(
+        "eureka_nacional_en01.py"
+    )
+    assert scripts[-1] == "eureka_nacional_en01.py"
+
+
+def test_stop_after_batch_finishes_the_first_batch_and_nothing_else(tmp_path, monkeypatch):
+    records = [new(n) for n in range(1, 11)] + [new(14853000, source="secop1", last_seen_run=RUN)]
+    flow, fake, _, _ = make(tmp_path, records, monkeypatch)
+    started = flow.start(flow.readiness("run")["confirmation_id"])
+    assert started["started"] is True
+    assert flow.cancel(after_batch=True)["accepted"] is True
+    result = wait(flow)
+
+    scripts = [s for s, _ in fake.calls]
+    assert result["status"] == "cancelada"
+    assert [b["batch"] for b in result["batch_results"]] == [1]
+    assert "eureka_nacional_en01.py" not in scripts  # SECOP I inventory not started
+    planned = [
+        a for s, a in fake.calls if s == "eureka_nacional_inventory_batch.py" and a[0] == "plan"
+    ]
+    assert len(planned) == 1
+    assert planned[0].count("--identity") == 8  # exactly the first technical batch
