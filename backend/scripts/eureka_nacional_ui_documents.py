@@ -137,6 +137,8 @@ def exclusion(record, now):
     deadline = panel_module.parse_deadline(record.get("deadline_at"))
     if (record.get("budget") or {}).get("status") == OVER_LIMIT:
         return "cuantia_igual_o_superior_al_limite"
+    if record.get("validity") == "closed" or (deadline is not None and deadline <= now):
+        return "cerrado"  # before the view: a closed process moves to history
     if record.get("view") not in OPERATIONAL_VIEWS or record.get("exclusion_reasons"):
         return "fuera_del_alcance_comercial"
     if human.get("reviewed"):
