@@ -402,6 +402,7 @@ def assess_finding(classification, documents, *, identifiers=(), human_reviews=N
             "basis": item.get("basis"),
             "scope": item.get("scope"),
             "excerpt": " ".join(str(item.get("excerpt", "")).split())[:400],
+            **({"corroboration": item["corroboration"]} if item.get("corroboration") else {}),
         }
         for item in requirement_signals
     ] + [

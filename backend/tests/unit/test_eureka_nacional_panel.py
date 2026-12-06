@@ -534,7 +534,7 @@ def test_refresh_applies_current_rules_and_keeps_the_previous_result(tmp_path, m
 
     [row] = rows
     assert row["decision"] == "aplicado"
-    assert row["new"]["method"] == "en01-contextual-v4"
+    assert row["new"]["method"] == "en01-contextual-v5"
     assert row["new"]["review_category"] == "explicit_favorable"
     assert row["previous"]["status"] == "not_resolved"
     refreshed = panel.consolidate(tmp_path, now=NOW, reviews=[])

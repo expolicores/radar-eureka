@@ -192,6 +192,30 @@ OFFER_EXPERIENCE_CERTIFICATES = re.compile(
     r"(?: o acta de liquidacion,?)? (?:sobre|de) contratos? ejecutados?"
     r".{0,40}\b(?:cuyo objeto|cuy[oa]s? actividades)\b"
 )
+# Under an experience heading, a subject-less mandate whose object is a number of experience
+# certifications or executed contracts: «Deberá anexar mínimo una (1) certificación de
+# experiencia o actas de liquidación de contratos celebrados…». Only read as a requirement
+# together with a non-compliance consequence in the same document (EXPERIENCE_CONSEQUENCE).
+SECTION_CONTRACT_MANDATE = re.compile(
+    r"^(?:el (?:proponente|oferente) )?debe(?:ra|ran)? "
+    r"(?:anexar|aportar|allegar|adjuntar|presentar|acreditar) "
+    r"(?:(?:como )?minimo |al menos )?(?:un[oa]?|dos|tres|cuatro|cinco|\d+)(?: \(\d+\))? "
+    r"(?:certificaci(?:on|ones) de (?:experiencia|contratos?)|"
+    r"contratos? (?:celebrados?|ejecutados?|terminados?|liquidados?))\b"
+)
+# Consequence of not meeting the experience requirement: the offer does not qualify.
+EXPERIENCE_CONSEQUENCE = re.compile(
+    r"\b(?:(?:el )?(?:no cumplimiento|incumplimiento)(?: (?:del|de los|de la))? "
+    r"(?:requisitos?|exigencias?) (?:habilitantes? )?de (?:la )?experiencia|"
+    r"si el (?:proponente|oferente) no acredita (?:la |su )?experiencia(?: minima)?)\b"
+    r"(?P<gap>.{0,120}?)"
+    r"\b(?:no cumple|rechaz[a-z]*|no habilitad[ao]s?|no (?:sera|seran) habilitad[ao]s?|"
+    r"inadmisibles?|no admisibles?|descalificad[ao]s?)\b"
+)
+CONSEQUENCE_CANCELLED = re.compile(
+    r"\bno (?:dara|daran|sera|seran|generara|implicara|conllevara|constituye|constituira)\b|"
+    r"\b(?:cuando|si) (?:se exija|sea exigid[ao]|aplique)\b"
+)
 NUMBERED_INVITATION = re.compile(
     r"^invitacion publica n(?:o\.?|[\u00b0\u00ba])?\s*\d+.{0,24}\b20\d{2}\b"
 )
@@ -458,8 +482,26 @@ def normalized_for_matching(clause, method=None):
     return text
 
 
+def experience_consequence(text, method=None):
+    """First non-compliance consequence of the experience requirement in a page, as the
+    normalized phrase, or None. A negated («no dará lugar a…») or hypothetical («cuando se
+    exija») consequence does not count."""
+    page = normalized_for_matching(text, method)
+    for match in EXPERIENCE_CONSEQUENCE.finditer(page):
+        if not CONSEQUENCE_CANCELLED.search(match.group("gap")):
+            return match.group()
+    return None
+
+
 def assertion(
-    clause, *, heading=None, section=None, immediate=False, method=None, bidder_checklist=False
+    clause,
+    *,
+    heading=None,
+    section=None,
+    immediate=False,
+    method=None,
+    bidder_checklist=False,
+    consequence=False,
 ):
     text = normalized_for_matching(clause, method)
     experience = bool(EXPERIENCE.search(PRODUCT_EXPERIENCE.sub(" ", text)))
@@ -502,6 +544,18 @@ def assertion(
         return CONDITIONAL, "limited_applicability"
     if GENERAL_OR_HYPOTHETICAL.search(text):
         return CONDITIONAL, "general_or_hypothetical"
+    # Requirement context and non-compliance consequence read together: a mandate to attach
+    # experience certifications or executed contracts right under an experience heading,
+    # and, in the same document, the offer does not qualify without that experience.
+    if (
+        consequence
+        and heading == "experience"
+        and SECTION_CONTRACT_MANDATE.search(text)
+        and not LIMITED_SECTION.search(section_text)
+        and not MANDATE_LIMITED.search(text)
+        and not NON_BIDDER_ACTOR.search(text)
+    ):
+        return REQ, "experience_requirement_with_consequence"
     if (
         "admisible/no admisible" in section_text
         and GENERAL_EXPERIENCE_SECTION.search(section_text)
@@ -702,6 +756,16 @@ def document_assertions(document):
         if fragment.source_locator.get("page_number")
         and BIDDER_CHECKLIST.search(normalized(fragment.text))
     }
+    # Non-compliance consequences of the experience requirement, by page.
+    consequences = {}
+    for fragment in fragments:
+        page = fragment.source_locator.get("page_number")
+        if page and page not in consequences:
+            found = experience_consequence(
+                fragment.text, fragment.source_locator.get("extraction_method")
+            )
+            if found:
+                consequences[page] = found
     previous_section = None
     for fragment in fragments:
         locator = fragment.source_locator
@@ -723,6 +787,8 @@ def document_assertions(document):
         )
         if method == "native_pdf_text":
             previous_section = section
+        # The consequence must close the same requirement: this page or the next one.
+        consequence_page = next((p for p in (page, (page or 0) + 1) if p in consequences), None)
         for clause, heading, heading_text, immediate, context in clauses:
             section_label, section_page = context or (None, None)
             section_text = normalized_for_matching(section_label or "", method)
@@ -733,10 +799,16 @@ def document_assertions(document):
                 immediate=immediate,
                 method=method,
                 bidder_checklist=document["role"] == "primary" and bool(checklist_pages - {page}),
+                consequence=consequence_page is not None,
             )
             if not result:
                 continue
             kind, basis = result
+            corroboration = (
+                {"page": consequence_page, "excerpt": consequences[consequence_page]}
+                if basis == "experience_requirement_with_consequence"
+                else None
+            )
             anchor = EXPERIENCE.search(normalized(clause)) or DEPENDENCY.search(normalized(clause))
             start = max(0, anchor.start() - 240) if anchor else 0
             yield {
@@ -761,7 +833,11 @@ def document_assertions(document):
                     and (
                         basis in MANDATE_BASES
                         or basis
-                        in {"minimum_experience_in_heading", "mandatory_offer_certificates"}
+                        in {
+                            "minimum_experience_in_heading",
+                            "mandatory_offer_certificates",
+                            "experience_requirement_with_consequence",
+                        }
                         or GENERAL_EXPERIENCE_SECTION.fullmatch(section_text)
                         or BIDDER_EXPERIENCE_FORM.fullmatch(section_text)
                         or BIDDER_SECTION.fullmatch(section_text)
@@ -775,6 +851,7 @@ def document_assertions(document):
                     else "unspecified"
                 ),
                 "excerpt": clause[start : start + 620],
+                **({"corroboration": corroboration} if corroboration else {}),
             }
 
 
@@ -907,7 +984,7 @@ def classify_experience(documents, *, inventory_complete=True):
             "insufficient_evidence": 4,
             "explicit_requirement": 5,
         }[review],
-        "classification_method": "en01-contextual-v4",
+        "classification_method": "en01-contextual-v5",
         "inventory_complete": inventory_complete,
         "evidence": evidence,
         "pending_document_ids": pending,
