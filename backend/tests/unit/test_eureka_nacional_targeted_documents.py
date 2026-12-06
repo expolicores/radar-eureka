@@ -409,6 +409,11 @@ def test_analysis_is_offline_and_never_overwritten(tmp_path):
 
     data = json.loads((target / targeted.RESULTS_FILE).read_text(encoding="utf-8"))
     assert data["network_requests"] == 0
+    # Every persisted result records the classifier version and the asymmetric-rule audit.
+    for result in data["results"]:
+        assert result["classification_method"] == "en01-contextual-v6"
+        assert set(result["asymmetric_requirement"]) >= {"applies", "unmet", "blocking"}
+        assert "pending_review" in result
     with pytest.raises(ValueError, match="ya existe"):
         targeted.analyze(target, digest, runner=runner, settings=None, budget=flow.OcrBudget())
 

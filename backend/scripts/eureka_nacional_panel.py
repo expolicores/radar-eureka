@@ -411,7 +411,18 @@ def consolidate(
                 "file": f"{PANEL_DIR}/{REFRESH_DIR}/{refresh_file.name}",
                 "decision": row["decision"],
             }
-            if row["decision"] == "aplicado":
+            current = root / str(record["analysis"].get("file") or "")
+            if (
+                row["decision"] == "aplicado"
+                and current.is_file()
+                and current.stat().st_mtime > refresh_file.stat().st_mtime
+            ):
+                # A later documentary analysis supersedes the refresh; the refresh stays as history.
+                record["analysis"]["refresh"] = {
+                    **note,
+                    "decision": "superado_por_analisis_posterior",
+                }
+            elif row["decision"] == "aplicado":
                 record["analysis_previous"] = record["analysis"]
                 record["analysis"] = {
                     **{k: v for k, v in row["new"].items() if k != "documents"},

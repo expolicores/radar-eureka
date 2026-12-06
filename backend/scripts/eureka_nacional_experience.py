@@ -272,6 +272,70 @@ ADMINISTRATIVE_TITLE = re.compile(
     r"registro presupuestal|paa|plan anual de adquisiciones|bpin|banco de proyectos|"
     r"(?:analisis|estudios?) (?:del|de) (?:el )?sector)\b"
 )
+# Asymmetric rule for «experiencia exigida» only. A pending document that is clearly
+# administrative (budget, planning, market or committee paperwork) cannot set nor waive a
+# habilitating requirement, so it does not block a requirement read in a complete governing
+# document. It never relaxes «no exige experiencia», which still needs every document.
+PENDING_ADMINISTRATIVE = re.compile(
+    r"\b(?:s?cdp\w*|cpd|certificados? (?:de )?disponibilidad|disponibilidad presupuestal|"
+    r"dispinibulidad presupuestal|registro presupuestal|paa|plan anual|bpin\w*|bipin\w*|bppim|"
+    r"bpidp|banco de proyectos|mga|fichaautomatica\w*|estudios? de (?:mercado|precios)|"
+    r"(?:analisis|estudios?) (?:del|de) (?:el )?sector|s?cotizaci(?:on|ones)|cot|"
+    r"cuadro comparativo|comparativo|promedio|presupuesto(?: oficial)?|ppto|matriz de ries\w*|"
+    r"certifica(?:do|cion) (?:de )?(?:paa|pai|necesidad|registro|estudio de mercado)|"
+    r"certifiacion de necesidad|solicitud de (?:la )?necesidad|memorando|concepto\w*|"
+    r"designacion|comi?e?te evaluador|comiete evaluador|comite de orden publico|elegibilidad|"
+    r"viabilidad|convocatoria a veedurias|imagen ref|oferta comercial|composicion accionaria|"
+    r"compromiso anticorrupcion|seguridad social|autorizacion|declaracion de origen|"
+    r"unificado (?:bpin|cdp))\b"
+)
+# Pending documents that may change what governs: amendments, answers, notices, limitations.
+PENDING_MAY_GOVERN = re.compile(
+    r"\b(?:adendas?|modificaci\w+|aclaraci\w+|respuestas?|observaciones|limitaci\w+|errata|"
+    r"aviso|avisos)\b"
+)
+# A support document named after requirements may itself set them.
+PENDING_SUPPORT_WITH_REQUIREMENTS = re.compile(
+    r"\b(?:requisitos?|habilitantes?|experiencia|condiciones)\b"
+)
+# A draft of the call is not the definitive governing document.
+DRAFT_GOVERNING = re.compile(r"\b(?:proyecto (?:de )?(?:invitacion|pliego)|borrador)\b")
+# Seniority of the bidder («siete años contados desde la matrícula», «existencia igual o
+# mayor a un año») is not contractual experience.
+SENIORITY_REQUIREMENT = re.compile(
+    r"\b(?:fecha de (?:matricula|constitucion)|certificado de existencia y representacion|"
+    r"existencia (?:igual o )?(?:mayor|superior)|anos? de (?:constitucion|existencia))\b"
+)
+CONTRACTUAL_OBJECT = re.compile(r"\b(?:contratos?|certificaci(?:on|ones)|actas? de liquidacion)\b")
+
+
+def pending_category(document):
+    """Why a pending document blocks (or not) the asymmetric «experiencia exigida» rule."""
+    title = " ".join(document_title(document["name"]).split())
+    role = document.get("role")
+    if role in {"primary", "amendment"} or document.get("role_hint") == "primary":
+        return "rector_o_adenda"
+    if PENDING_MAY_GOVERN.search(title):
+        return "posible_adenda_o_aviso"
+    if PREVIOUS_STUDIES.search(title):
+        # Support by function: the call governs; recorded as an unverified residual risk.
+        return "estudios_previos"
+    if role == "support" or re.match(
+        r"^(?:anexo ?\d|caracteristicas tecnicas|ficha tecnica)", title
+    ):
+        if PENDING_SUPPORT_WITH_REQUIREMENTS.search(title):
+            return "soporte_con_requisitos"
+        return "soporte"
+    if PENDING_ADMINISTRATIVE.search(title):
+        return "administrativo"
+    return "funcion_desconocida"
+
+
+PREVIOUS_STUDIES = re.compile(
+    r"\b(?:estudios?o?|documentos) (?:y documentos )?previos?\b|"
+    r"^(?:es|ep)\b|\bestudio previo de conveniencia\b"
+)
+NON_BLOCKING_PENDING = {"administrativo", "soporte", "estudios_previos"}
 # A «convocatoria» may be the governing call of special-regime purchases, but the word
 # alone never makes a document governing: the name only gives a hint, which is confirmed
 # when the read text sets habilitating requirements or how offers are submitted.
@@ -916,6 +980,27 @@ def classify_experience(documents, *, inventory_complete=True):
         )
     ]
     conflict = {NEG, REQ} <= observed
+    pending_review = [
+        {
+            "document_id": doc["document_id"],
+            "document": doc["name"],
+            "role": doc["role"],
+            "category": pending_category(doc),
+        }
+        for doc in documents
+        if doc["document_id"] in pending_ids
+    ]
+    asymmetric = asymmetric_requirement(
+        documents,
+        applicable,
+        pending_review,
+        observed=observed,
+        restricted=restricted,
+        dependencies=dependencies,
+        primary_complete=primary_complete,
+        inventory_complete=inventory_complete,
+        known_governing_pending=known_governing_pending,
+    )
     if conflict:
         status, reason = "experience_ambiguous", "conflicting_clauses"
     elif restricted and not applicable:
@@ -926,6 +1011,8 @@ def classify_experience(documents, *, inventory_complete=True):
         status, reason = "experience_required", "explicit_bidder_requirement"
     elif NEG in decisive and primary_complete and inventory_complete and not pending:
         status, reason = "no_experience_required", "explicit_waiver_with_document_coverage"
+    elif asymmetric["applies"]:
+        status, reason = "experience_required", "explicit_requirement_administrative_pending"
     else:
         status = "not_resolved"
         if NEG in observed:
@@ -984,7 +1071,7 @@ def classify_experience(documents, *, inventory_complete=True):
             "insufficient_evidence": 4,
             "explicit_requirement": 5,
         }[review],
-        "classification_method": "en01-contextual-v5",
+        "classification_method": "en01-contextual-v6",
         "inventory_complete": inventory_complete,
         "evidence": evidence,
         "pending_document_ids": pending,
@@ -1004,5 +1091,62 @@ def classify_experience(documents, *, inventory_complete=True):
         "dependencies": [
             {"document_id": item["document_id"], "page": item["page"], "excerpt": item["excerpt"]}
             for item in dependencies
+        ],
+        # Pending documents by category and why the asymmetric rule applied or not.
+        "pending_review": pending_review,
+        "asymmetric_requirement": asymmetric,
+    }
+
+
+def asymmetric_requirement(
+    documents,
+    applicable,
+    pending_review,
+    *,
+    observed,
+    restricted,
+    dependencies,
+    primary_complete,
+    inventory_complete,
+    known_governing_pending,
+):
+    """Whether an explicit, mandatory, general clause in a complete governing document may
+    conclude «experiencia exigida» while only administrative or support documents remain
+    unverified. Every unmet condition is listed; nothing here can conclude a waiver."""
+    contractual = [
+        item
+        for item in applicable
+        if CONTRACTUAL_OBJECT.search(normalized_for_matching(item["excerpt"]))
+        and not SENIORITY_REQUIREMENT.search(normalized_for_matching(item["excerpt"]))
+    ]
+    governing = [doc for doc in documents if doc["role"] == "primary" and doc["complete"]]
+    drafts = [
+        doc["name"] for doc in governing if DRAFT_GOVERNING.search(document_title(doc["name"]))
+    ]
+    blocking = [p for p in pending_review if p["category"] not in NON_BLOCKING_PENDING]
+    unmet = [
+        name
+        for name, ok in (
+            ("rector_completo", primary_complete),
+            ("inventario_completo", inventory_complete),
+            ("clausula_general_contractual_en_rector_completo", bool(contractual)),
+            ("rector_definitivo", not drafts),
+            ("sin_dispensa_observada", NEG not in observed),
+            ("sin_alcance_limitado", not restricted),
+            ("sin_dependencia_documental", not dependencies),
+            ("sin_rector_o_adenda_pendiente", not known_governing_pending),
+            ("pendientes_solo_administrativos_o_soporte", not blocking),
+        )
+        if not ok
+    ]
+    return {
+        "applies": not unmet,
+        "unmet": unmet,
+        "blocking": blocking,
+        "non_blocking": [p for p in pending_review if p["category"] in NON_BLOCKING_PENDING],
+        "residual_risks": [p for p in pending_review if p["category"] == "estudios_previos"],
+        "clauses": [
+            {"document_id": i["document_id"], "page": i["page"], "basis": i["basis"]}
+            for i in contractual
         ],
     }

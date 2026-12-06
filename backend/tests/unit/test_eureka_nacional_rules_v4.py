@@ -197,7 +197,7 @@ def test_waiver_in_a_complete_primary_with_a_pending_study_is_priority_review():
     # Assert: formal status unchanged, shown as a favorable candidate with a warning.
     assert classification["status"] == "not_resolved"
     assert classification["review_category"] == "explicit_favorable"
-    assert classification["classification_method"] == "en01-contextual-v5"
+    assert classification["classification_method"] == "en01-contextual-v6"
     assert finding["category"] == "priority_review"
     assert finding["basis"] == "explicit_waiver_pending_corroboration"
     assert "documentos_no_verificados_por_el_sistema" in finding["warnings"]

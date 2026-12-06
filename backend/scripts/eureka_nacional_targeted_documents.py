@@ -387,10 +387,31 @@ def _held_receipts(plan, source, target):
             receipts.setdefault(key, (run, record))
     # A document held by another run (for instance an Edge streaming run) is the same
     # DocumentId; its bytes are verified by SHA-256 before any reading.
-    for run in sorted(target.parent.glob("en01-*")):
-        if run.is_dir() and run not in (source, target, *siblings):
+    runs = [run for run in sorted(target.parent.glob("en01-*")) if run.is_dir()]
+    for run in runs:
+        if run not in (source, target, *siblings):
             for key, record in secop1.load_receipts(run).items():
                 receipts.setdefault(key, (run, record))
+    # Early runs stored binaries by content without a receipt file: accept one only when the
+    # content-addressed binary exists (same fallback as the offline recomputation).
+    for run in (source, *(r for r in runs if r != source)):
+        for case in read_json(run / "documents.json", []) or []:
+            for doc in case.get("documents", []) if isinstance(case, dict) else []:
+                sha, key = doc.get("sha256"), f"{doc.get('document_id')}:{doc.get('extension')}"
+                if not sha or key in receipts:
+                    continue
+                storage_path = f"sha256/{sha[:2]}/{sha}"
+                path = run / "binaries" / storage_path
+                if path.is_file():
+                    receipts[key] = (
+                        run,
+                        {
+                            "storage_path": storage_path,
+                            "sha256": sha,
+                            "observed_size": path.stat().st_size,
+                            "content_type": "application/pdf",
+                        },
+                    )
     return receipts
 
 
@@ -576,7 +597,11 @@ def analyze(target, expected_sha256, *, runner, settings, budget):
                         "review_priority",
                         "evidence",
                         "document_coverage",
+                        "classification_method",
+                        "pending_review",
+                        "asymmetric_requirement",
                     )
+                    if k in classification
                 },
             }
         )

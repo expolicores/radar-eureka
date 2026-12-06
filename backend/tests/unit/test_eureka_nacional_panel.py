@@ -534,7 +534,7 @@ def test_refresh_applies_current_rules_and_keeps_the_previous_result(tmp_path, m
 
     [row] = rows
     assert row["decision"] == "aplicado"
-    assert row["new"]["method"] == "en01-contextual-v5"
+    assert row["new"]["method"] == "en01-contextual-v6"
     assert row["new"]["review_category"] == "explicit_favorable"
     assert row["previous"]["status"] == "not_resolved"
     refreshed = panel.consolidate(tmp_path, now=NOW, reviews=[])
@@ -682,3 +682,30 @@ def test_reviewed_or_required_processes_do_not_ask_for_attention(tmp_path):
     assert required["attention"] is None
     assert reviewed["attention"] is None
     assert reviewed["view"] == "open"  # still visible
+
+
+def test_a_later_documentary_analysis_supersedes_an_older_refresh(tmp_path, monkeypatch):
+    import os
+
+    refresh, rows = refresh_fixture(tmp_path, monkeypatch)
+    path = refresh.write_refresh(tmp_path, rows, now=NOW)
+    later = {
+        "process_reference": f"licitaciones_info:{PROFILE_ID}:1",
+        "status": "experience_required",
+        "review_category": "explicit_requirement",
+        "document_coverage": {"complete_primary": True},
+    }
+    target = tmp_path / "en01-target_a_asym1" / "validation_results.json"
+    write(target, {"results": [later]})
+    stamp = path.stat().st_mtime
+    os.utime(target, (stamp + 60, stamp + 60))
+
+    only = record(panel.consolidate(tmp_path, now=NOW, reviews=[]), "CO1.NTC.1")
+    assert only["analysis"]["status"] == "experience_required"
+    assert only["analysis"]["file"] == "en01-target_a_asym1/validation_results.json"
+    assert only["analysis"]["refresh"]["decision"] == "superado_por_analisis_posterior"
+    assert "analysis_previous" not in only
+
+    os.utime(target, (stamp - 60, stamp - 60))  # an older analysis still yields to the refresh
+    only = record(panel.consolidate(tmp_path, now=NOW, reviews=[]), "CO1.NTC.1")
+    assert only["analysis"]["refresh"]["decision"] == "aplicado"
