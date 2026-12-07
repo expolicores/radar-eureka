@@ -478,6 +478,60 @@ it("urgent closings never take the automatic batches and are analysed only if se
   expect(posts(fetchMock, "/documents/start")).toHaveLength(0);
 });
 
+it("a bounded authorization lists source, batches and processes, and sends only those", async () => {
+  const item = (n: number, batch: number) => ({
+    key: `CO1.NTC.${n}`,
+    entity_name: `ENTIDAD ${n}`,
+    deadline_at: "2026-12-09T09:00:00-05:00",
+    stage: "inventario",
+    batch,
+  });
+  const general = { ...plan, items: [item(1, 1), item(2, 2), item(3, 3)], batches: 3 };
+  const boundedPlan = {
+    ...plan,
+    scope: "secop2_lotes",
+    items: [item(1, 1), item(2, 2)],
+    batches: 2,
+    secop1_lots: [],
+    authorization: {
+      source: "secop2",
+      max_batches: 2,
+      selected: ["CO1.NTC.1", "CO1.NTC.2"],
+      omitted: [{ key: "CO1.NTC.2", reason: "excede_los_lotes_autorizados" }],
+    },
+  };
+  const fetchMock = mockApi((path) => {
+    if (path === "/api/nacional/documents/status") return { body: { active: false, flow: null } };
+    if (path === "/api/nacional/documents/readiness") {
+      const calls = posts(fetchMock, "/documents/readiness").length;
+      return { body: { ...ready, plan: calls > 1 ? boundedPlan : general } };
+    }
+    return undefined;
+  });
+  renderWithProviders(<NacionalDocuments />);
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Analizar documentos pendientes" }),
+  );
+  expect(await screen.findByLabelText("Número máximo de lotes SECOP II")).toHaveValue(2);
+  await userEvent.click(screen.getByRole("button", { name: "Preparar autorización acotada" }));
+
+  const scope = await screen.findByRole("status", { name: "Autorización acotada" });
+  expect(scope).toHaveTextContent("Fuente autorizada: SECOP II · máximo 2 lote(s) técnico(s)");
+  expect(scope).toHaveTextContent("Ningún inventario ni descarga SECOP I");
+  expect(scope).toHaveTextContent("CO1.NTC.2 · Excede los lotes autorizados");
+  expect(
+    screen.getByRole("heading", { name: "Solo SECOP II: hasta 2 lote(s)" }),
+  ).toBeInTheDocument();
+  const requests = posts(fetchMock, "/documents/readiness");
+  expect(await requests[1]![0].clone().json()).toEqual({
+    scope: "secop2_lotes",
+    selected: ["CO1.NTC.1", "CO1.NTC.2"],
+    batches: 2,
+  });
+  expect(posts(fetchMock, "/documents/start")).toHaveLength(0); // nothing without confirming
+});
+
 it("an attachable process accepts the governing PDF and sends it raw, once", async () => {
   const attachPlan = {
     ...plan,

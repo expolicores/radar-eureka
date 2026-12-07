@@ -467,11 +467,17 @@ def make_handler(store, forbidden=(), runs=None, documents=None, secop1=None):
                     HTTPStatus.ACCEPTED if result["accepted"] else HTTPStatus.CONFLICT, result
                 )
             if path == "/documents/readiness":
-                # Only a server-defined scope can be chosen («pending», «run» or «urgent»); an
-                # urgent plan is limited to the processes selected (keys, never commands).
+                # Only a server-defined scope can be chosen («pending», «run», «urgent» or
+                # «secop2_lotes»); urgent and bounded plans are limited to the processes
+                # selected (keys, never commands), a bounded one also to its number of batches.
                 scope = body.get("scope")
-                scope = scope if scope in {"pending", "run", "urgent"} else "pending"
-                return self.reply(HTTPStatus.OK, documents.readiness(scope, body.get("selected")))
+                scope = (
+                    scope if scope in {"pending", "run", "urgent", "secop2_lotes"} else "pending"
+                )
+                return self.reply(
+                    HTTPStatus.OK,
+                    documents.readiness(scope, body.get("selected"), body.get("batches")),
+                )
             # Only the confirmation id is read; commands and items come from the server plan.
             result = documents.start(
                 body.get("confirmation_id") if isinstance(body, dict) else None

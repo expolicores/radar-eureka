@@ -230,7 +230,8 @@ def summary(record, **extra):
 # (the 05-12 run had 195 new eligible processes); it is not a processing budget.
 AUTHORIZATION_CEILING = 400
 SECOP1_LOT = 5  # SECOP I inventory: existing maximum per technical lot
-SCOPES = {"pending", "run", "urgent"}
+BOUNDED = "secop2_lotes"  # bounded authorization: SECOP II only, listed processes, N batches
+SCOPES = {"pending", "run", "urgent", BOUNDED}
 
 
 def closing_soon(record, now):
@@ -243,6 +244,7 @@ SHORT_MARGIN_END = timedelta(hours=72)
 WEEK = timedelta(days=7)
 URGENT_SELECTION = "seleccion_manual_urgente"
 MAX_SELECTED_KEYS = 50
+MAX_AUTHORIZED_BATCHES = 6
 
 
 def operational_priority(record, now):
@@ -284,11 +286,13 @@ def secop1_inventory_ready(record):
     return record.get("source") == "secop1" and record.get("documents_status") == "sin_inventario"
 
 
-def build_plan(panel, now, scope="pending", selected=None):
+def build_plan(panel, now, scope="pending", selected=None, max_batches=None):
     """Document work for an explicit finite set: every eligible process of the latest national
     run («run») or of the pending queue («pending»), in technical batches, under a single
     confirmation that lists every external operation it can perform. Processes closing within
-    6 h are listed apart and only enter an «urgent» plan, limited to the ones selected."""
+    6 h are listed apart and only enter an «urgent» plan, limited to the ones selected.
+    «secop2_lotes» is a bounded authorization: only SECOP II, only the processes listed, at most
+    ``max_batches`` technical batches; nothing is substituted and SECOP I is never touched."""
     if scope not in SCOPES:
         raise ValueError("Alcance de plan desconocido.")
     records = panel.get("records", [])
@@ -299,9 +303,13 @@ def build_plan(panel, now, scope="pending", selected=None):
         universe = [r for r in records if r["key"] in wanted]
     else:
         universe = [r for r in records if r.get("pending_reason") and r.get("validity") != "closed"]
+    chosen = set(selected or [])
     if scope == "urgent":
-        chosen = set(selected or [])
         universe = [r for r in universe if closing_soon(r, now) and r["key"] in chosen]
+    bounded = scope == BOUNDED
+    if bounded:
+        max_batches = max(1, min(int(max_batches or 1), MAX_AUTHORIZED_BATCHES))
+        universe = [r for r in universe if r["key"] in chosen]
 
     candidates, secop1, manual, excluded, urgent, selectable = [], [], [], [], [], []
     for record in sorted(universe, key=lambda r: operational_priority(r, now)):
@@ -326,6 +334,9 @@ def build_plan(panel, now, scope="pending", selected=None):
             selectable.append(row)
             urgent.append(row)
             continue
+        if inventory_secop1 and bounded:
+            excluded.append(summary(record, reason="fuente_no_autorizada"))
+            continue
         if inventory_secop1:
             secop1.append(record)
             if soon:
@@ -347,6 +358,8 @@ def build_plan(panel, now, scope="pending", selected=None):
     urgent.sort(key=closest)
     selectable.sort(key=closest)
     capacity = max(0, AUTHORIZATION_CEILING - len(secop1))
+    if bounded:
+        capacity = min(capacity, max_batches * MAX_PROCESSES)
     items = [
         summary(
             record,
@@ -359,7 +372,13 @@ def build_plan(panel, now, scope="pending", selected=None):
         for index, (record, step) in enumerate(candidates[:capacity])
     ]
     deferred = [
-        summary(record, stage=step, reason="limite_de_seguridad_de_la_autorizacion")
+        summary(
+            record,
+            stage=step,
+            reason="excede_los_lotes_autorizados"
+            if bounded
+            else "limite_de_seguridad_de_la_autorizacion",
+        )
         for record, step in candidates[capacity:]
     ]
     # A technical lot holds processes of one run and one band, so a lot never mixes a close
@@ -463,10 +482,28 @@ def build_plan(panel, now, scope="pending", selected=None):
         },
         "needs_session": bool(secop1_lots) or any(i["stage"] == "inventario" for i in items),
     }
+    if bounded:
+        # Every listed process not in the batches is reported with its reason: never replaced.
+        reasons = {
+            e["key"]: e["reason"]
+            for e in [*excluded, *manual, *selectable, *deferred]
+            if e["key"] in chosen
+        }
+        planned = {i["key"] for i in items}
+        plan["authorization"] = {
+            "source": "secop2",
+            "max_batches": max_batches,
+            "selected": sorted(chosen),
+            "omitted": [
+                {"key": key, "reason": reasons.get(key, "ya_no_pendiente")}
+                for key in sorted(chosen - planned)
+            ],
+        }
     plan["plan_sha256"] = digest(
         {
             "scope": scope,
-            "selected": sorted(selected or []) if scope == "urgent" else [],
+            "selected": sorted(chosen) if scope in {"urgent", BOUNDED} else [],
+            "max_batches": max_batches if bounded else None,
             "items": [(i["key"], i["stage"], i.get("source_run"), i["batch"]) for i in items],
             "secop1": [(lot["source_run"], lot["constancias"]) for lot in secop1_lots],
         }
@@ -480,6 +517,13 @@ def selected_keys(selected):
         return []
     keys = [k for k in selected if isinstance(k, str) and 0 < len(k) <= 64]
     return sorted(set(keys))[:MAX_SELECTED_KEYS]
+
+
+def bounded_batches(value):
+    """Maximum technical batches of a bounded authorization: an integer from 1 to the ceiling."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 1
+    return max(1, min(value, MAX_AUTHORIZED_BATCHES))
 
 
 def default_execute(argv, timeout):
@@ -523,18 +567,19 @@ class DocumentFlow:
 
     # ------------------------------------------------------------ plan and confirmation
 
-    def plan(self, scope="pending", selected=None):
+    def plan(self, scope="pending", selected=None, batches=None):
         panel = panel_module.read_json(self.root / panel_module.PANEL_DIR / "panel.json", {})
-        return build_plan(panel or {"records": []}, self.now(), scope, selected)
+        return build_plan(panel or {"records": []}, self.now(), scope, selected, batches)
 
     def _busy(self):
         return self.active is not None or self._lock_path().exists()
 
-    def readiness(self, scope="pending", selected=None):
+    def readiness(self, scope="pending", selected=None, batches=None):
         scope = scope if scope in SCOPES else "pending"
-        # An urgent plan covers only processes the operator selected expressly.
-        chosen = selected_keys(selected) if scope == "urgent" else None
-        plan = self.plan(scope, chosen)
+        # Urgent and bounded plans cover only processes the operator saw and chose expressly.
+        chosen = selected_keys(selected) if scope in {"urgent", BOUNDED} else None
+        limit = bounded_batches(batches) if scope == BOUNDED else None
+        plan = self.plan(scope, chosen, limit)
         public = {
             **plan,
             "excluded": [e for e in plan["excluded"] if e["reason"] not in BULK_REASONS],
@@ -552,7 +597,7 @@ class DocumentFlow:
             token = secrets.token_urlsafe(18)
             with self.lock:
                 self.confirmations = {
-                    token: (self.clock.time(), plan["plan_sha256"], plan["scope"], chosen)
+                    token: (self.clock.time(), plan["plan_sha256"], plan["scope"], chosen, limit)
                 }
             payload["confirmation_id"] = token
         return payload
@@ -562,7 +607,7 @@ class DocumentFlow:
             issued = self.confirmations.pop(str(confirmation_id or ""), None)
             if issued is None or self.clock.time() - issued[0] > CONFIRMATION_SECONDS:
                 return {"started": False, "reason": "confirmacion_invalida_o_vencida"}
-            plan = self.plan(issued[2], issued[3])
+            plan = self.plan(issued[2], issued[3], issued[4])
             if plan["plan_sha256"] != issued[1]:
                 return {"started": False, "reason": "el_plan_cambio_vuelva_a_revisarlo"}
             if self._busy():

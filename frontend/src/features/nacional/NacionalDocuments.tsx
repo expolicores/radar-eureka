@@ -27,6 +27,9 @@ const reasonLabels: Record<string, string> = {
   lectura_parcial_sin_mas_documentos: "Lectura parcial sin documentos adicionales",
   analisis_pendiente_sin_plan: "Rector descargado, análisis pendiente",
   seleccion_manual_urgente: "Cierra en menos de 6 h: solo por selección urgente",
+  fuente_no_autorizada: "Fuente no incluida en esta autorización",
+  excede_los_lotes_autorizados: "Excede los lotes autorizados",
+  ya_no_pendiente: "Ya no está pendiente (analizado o cerrado)",
 };
 
 const checkTitles: Record<string, string> = {
@@ -364,6 +367,7 @@ export function NacionalDocuments() {
   const [dialog, setDialog] = useState(false);
   const [scope, setScope] = useState<FlowScope>("run");
   const [picked, setPicked] = useState<string[]>([]);
+  const [maxBatches, setMaxBatches] = useState(2);
   const confirming = useRef(false);
   const status = useQuery({
     queryKey: ["nacional-documents"],
@@ -372,8 +376,15 @@ export function NacionalDocuments() {
     refetchInterval: (query) => (query.state.data?.active ? 2000 : false),
   });
   const readiness = useMutation({
-    mutationFn: ({ scope, selected }: { scope: FlowScope; selected?: string[] }) =>
-      nacionalApi.documentsReadiness(scope, selected),
+    mutationFn: ({
+      scope,
+      selected,
+      batches,
+    }: {
+      scope: FlowScope;
+      selected?: string[];
+      batches?: number;
+    }) => nacionalApi.documentsReadiness(scope, selected, batches),
   });
   const start = useMutation({
     mutationFn: nacionalApi.documentsStart,
@@ -403,13 +414,13 @@ export function NacionalDocuments() {
     previous.current = flowState;
   }, [client, flowState]);
 
-  const open = (chosen: FlowScope, selected?: string[]) => {
+  const open = (chosen: FlowScope, selected?: string[], batches?: number) => {
     if (readiness.isPending || active) return;
     setScope(chosen);
     if (chosen !== "urgent") setPicked([]);
     setDialog(true);
     start.reset();
-    readiness.mutate({ scope: chosen, selected });
+    readiness.mutate({ scope: chosen, selected, batches });
   };
   const toggle = (key: string) =>
     setPicked((keys) => (keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]));
@@ -481,7 +492,9 @@ export function NacionalDocuments() {
                   ? "Analizar documentos de esta corrida"
                   : scope === "urgent"
                     ? "Analizar urgentes seleccionados"
-                    : "Analizar documentos pendientes"}
+                    : scope === "secop2_lotes"
+                      ? `Solo SECOP II: hasta ${plan.authorization?.max_batches ?? 1} lote(s)`
+                      : "Analizar documentos pendientes"}
               </h2>
               <p aria-label="Resumen de pendientes">
                 {plan.counts.pending_eligible} elegibles sin lectura documental
@@ -495,7 +508,72 @@ export function NacionalDocuments() {
                   ? ` · ${plan.counts.deferred} fuera del máximo de seguridad`
                   : ""}
               </p>
-              {!!plan.urgent?.length && scope !== "urgent" && (
+              {scope === "pending" && !!plan.items.length && (
+                <div className="notice" aria-label="Preparar autorización acotada">
+                  <div>
+                    <label>
+                      Autorizar solo los primeros{" "}
+                      <input
+                        type="number"
+                        min={1}
+                        max={Math.min(plan.batches ?? 1, 6)}
+                        value={maxBatches}
+                        onChange={(e) =>
+                          setMaxBatches(
+                            Math.max(
+                              1,
+                              Math.min(Number(e.target.value) || 1, plan.batches ?? 1, 6),
+                            ),
+                          )
+                        }
+                        aria-label="Número máximo de lotes SECOP II"
+                        style={{ width: "4em" }}
+                      />{" "}
+                      lote(s) SECOP II
+                    </label>{" "}
+                    <button
+                      className="btn sm"
+                      disabled={readiness.isPending}
+                      onClick={() =>
+                        open(
+                          "secop2_lotes",
+                          plan.items.filter((i) => (i.batch ?? 1) <= maxBatches).map((i) => i.key),
+                          maxBatches,
+                        )
+                      }
+                    >
+                      Preparar autorización acotada
+                    </button>
+                    <div className="small">
+                      Sin SECOP I, sin urgentes y sin procesos fuera de la lista; se detiene sola al
+                      completar el último lote autorizado.
+                    </div>
+                  </div>
+                </div>
+              )}
+              {scope === "secop2_lotes" && plan.authorization && (
+                <div className="notice" role="status" aria-label="Autorización acotada">
+                  <div>
+                    <strong>
+                      Fuente autorizada: SECOP II · máximo {plan.authorization.max_batches} lote(s)
+                      técnico(s) · {plan.items.length} proceso(s) listados abajo.
+                    </strong>{" "}
+                    Ningún inventario ni descarga SECOP I. La ejecución se detiene sola al completar
+                    el lote {plan.batches ?? plan.authorization.max_batches}; ningún proceso fuera
+                    de esta lista se incorpora.
+                    {!!plan.authorization.omitted.length && (
+                      <ul aria-label="Omitidos de la autorización">
+                        {plan.authorization.omitted.map((o) => (
+                          <li key={o.key}>
+                            {o.key} · {reasonLabels[o.reason] ?? o.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              )}
+              {!!plan.urgent?.length && scope !== "urgent" && scope !== "secop2_lotes" && (
                 <div className="notice" role="alert" aria-label="Urgentes sin resolver">
                   <div>
                     <strong>

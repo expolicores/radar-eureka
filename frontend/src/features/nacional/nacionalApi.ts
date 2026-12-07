@@ -275,7 +275,7 @@ export type FlowItem = {
 
 export type Secop1Lot = { source_run: string; constancias: string[]; items: FlowItem[] };
 
-export type FlowScope = "pending" | "run" | "urgent";
+export type FlowScope = "pending" | "run" | "urgent" | "secop2_lotes";
 
 export type FlowPlan = {
   scope?: FlowScope;
@@ -303,6 +303,13 @@ export type FlowPlan = {
   // Cierres en menos de 6 h: no entran en los lotes automáticos; se analizan solo si el
   // operador los selecciona expresamente.
   urgent_selectable?: FlowItem[];
+  // Autorización acotada: solo SECOP II, solo los procesos listados, como máximo N lotes.
+  authorization?: {
+    source: "secop2";
+    max_batches: number;
+    selected: string[];
+    omitted: { key: string; reason: string }[];
+  };
   counts: {
     pending_eligible: number;
     automatic: number;
@@ -411,11 +418,19 @@ export const nacionalApi = {
   // Flujo documental: el servidor arma el plan; el navegador solo confirma el plan mostrado.
   documentsStatus: () => call<FlowStatus>("/documents/status"),
   // «urgent»: solo los procesos seleccionados (claves); el servidor valida y arma el plan.
-  documentsReadiness: (scope: FlowScope = "pending", selected?: string[]) =>
+  // «urgent» y «secop2_lotes»: solo los procesos seleccionados (claves) y, en el acotado, el
+  // número máximo de lotes; el servidor valida y arma el plan.
+  documentsReadiness: (scope: FlowScope = "pending", selected?: string[], batches?: number) =>
     call<FlowReadiness>("/documents/readiness", {
       method: "POST",
       headers: writeHeaders,
-      body: JSON.stringify(scope === "urgent" ? { scope, selected: selected ?? [] } : { scope }),
+      body: JSON.stringify(
+        scope === "urgent"
+          ? { scope, selected: selected ?? [] }
+          : scope === "secop2_lotes"
+            ? { scope, selected: selected ?? [], batches: batches ?? 1 }
+            : { scope },
+      ),
     }),
   documentsStart: (confirmationId: string) =>
     call<{ started: boolean; flow_id?: string }>("/documents/start", {
