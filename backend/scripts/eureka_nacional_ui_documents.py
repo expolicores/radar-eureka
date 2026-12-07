@@ -202,27 +202,6 @@ def stage(record):
     }.get(why, why)
 
 
-def priority(record, now):
-    """Deterministic order: urgent (closing within 48 h) first, then previously deferred
-    processes so they never stay behind new ones, then the rest; inside each tier closest
-    deadline, then earliest discovery."""
-    deadline = panel_module.parse_deadline(record.get("deadline_at"))
-    if record.get("validity") != "open" or deadline is None:
-        tier = 3
-    elif deadline - now < URGENT:
-        tier = 0
-    elif record.get("deferred_by_lot"):
-        tier = 1
-    else:
-        tier = 2
-    return (
-        tier,
-        record.get("deadline_at") or "9999",
-        record.get("first_seen_at") or "",
-        record["key"],
-    )
-
-
 def source_run(record):
     """Latest discovery run that observed the process (inventory plans start from it)."""
     return record.get("last_seen_run") or record.get("first_seen_run")
@@ -251,7 +230,7 @@ def summary(record, **extra):
 # (the 05-12 run had 195 new eligible processes); it is not a processing budget.
 AUTHORIZATION_CEILING = 400
 SECOP1_LOT = 5  # SECOP I inventory: existing maximum per technical lot
-SCOPES = {"pending", "run"}
+SCOPES = {"pending", "run", "urgent"}
 
 
 def closing_soon(record, now):
@@ -259,22 +238,45 @@ def closing_soon(record, now):
     return deadline is not None and now < deadline and deadline - now < MIN_LEAD
 
 
-def run_priority(record, now):
-    """Closings within 6 h first (urgent), then open with time to bid by closing day; within
-    the same closing day, commercial priority A before B; then closing time."""
+REASONABLE_MARGIN = timedelta(hours=24)
+SHORT_MARGIN_END = timedelta(hours=72)
+WEEK = timedelta(days=7)
+URGENT_SELECTION = "seleccion_manual_urgente"
+MAX_SELECTED_KEYS = 50
+
+
+def operational_priority(record, now):
+    """Order of the document work, for «pending» and «run» alike: closing in 24–72 h, 3–7 days,
+    more than 7 days, then 6–24 h; within 6 h only on explicit urgent selection (they never
+    take the first batches); without a closing date (validity to verify) last. Same band and
+    closing day: commercial A before B, then previously deferred before new ones (they never
+    fall behind an equivalent process), then closing time, discovery and key."""
     deadline = panel_module.parse_deadline(record.get("deadline_at"))
     if record.get("validity") != "open" or deadline is None:
-        tier = 2
-    elif closing_soon(record, now):
-        tier = 0
+        band, day = 5, "9999"
     else:
-        tier = 1
-    day = deadline.astimezone(BOGOTA).date().isoformat() if deadline else "9999"
+        left = deadline - now
+        if left < MIN_LEAD:
+            band = 4
+        elif left < REASONABLE_MARGIN:
+            band = 3
+        elif left < SHORT_MARGIN_END:
+            band = 0
+        elif left < WEEK:
+            band = 1
+        else:
+            band = 2
+        day = deadline.astimezone(BOGOTA).date().isoformat()
     commercial = {"A": 0, "B": 1}.get((record.get("commercial") or {}).get("priority"), 2)
-    if tier == 0:  # urgent: strictly the closest closing first
-        day, commercial = "", 0
-    moment = deadline.isoformat() if deadline else "9999"
-    return (tier, day, commercial, moment, record["key"])
+    return (
+        band,
+        day,
+        commercial,
+        0 if record.get("deferred_by_lot") else 1,
+        deadline.isoformat() if deadline else "9999",
+        record.get("first_seen_at") or "",
+        record["key"],
+    )
 
 
 def secop1_inventory_ready(record):
@@ -282,28 +284,27 @@ def secop1_inventory_ready(record):
     return record.get("source") == "secop1" and record.get("documents_status") == "sin_inventario"
 
 
-def build_plan(panel, now, scope="pending"):
+def build_plan(panel, now, scope="pending", selected=None):
     """Document work for an explicit finite set: every eligible process of the latest national
     run («run») or of the pending queue («pending»), in technical batches, under a single
-    confirmation that lists every external operation it can perform."""
+    confirmation that lists every external operation it can perform. Processes closing within
+    6 h are listed apart and only enter an «urgent» plan, limited to the ones selected."""
     if scope not in SCOPES:
         raise ValueError("Alcance de plan desconocido.")
     records = panel.get("records", [])
+    latest = {}
     if scope == "run":
         latest = panel.get("latest_discovery") or {}
         wanted = set(latest.get("new_candidates") or [])
         universe = [r for r in records if r["key"] in wanted]
-        order = run_priority
     else:
-        latest = {}
         universe = [r for r in records if r.get("pending_reason") and r.get("validity") != "closed"]
+    if scope == "urgent":
+        chosen = set(selected or [])
+        universe = [r for r in universe if closing_soon(r, now) and r["key"] in chosen]
 
-        def order(record, now):
-            # Closings within 6 h first, then the queue order (previously deferred early).
-            return (not closing_soon(record, now), *priority(record, now))
-
-    candidates, secop1, manual, excluded, urgent = [], [], [], [], []
-    for record in sorted(universe, key=lambda r: order(r, now)):
+    candidates, secop1, manual, excluded, urgent, selectable = [], [], [], [], [], []
+    for record in sorted(universe, key=lambda r: operational_priority(r, now)):
         reason = exclusion(record, now)
         if reason is None and record.get("validity") == "closed":
             reason = "cerrado"
@@ -311,12 +312,25 @@ def build_plan(panel, now, scope="pending"):
             excluded.append(summary(record, reason=reason))
             continue
         soon = closing_soon(record, now)
-        if secop1_inventory_ready(record):
+        inventory_secop1 = secop1_inventory_ready(record)
+        step, why = ("inventario_secop1", None) if inventory_secop1 else stage(record)
+        if soon and step is not None and scope != "urgent":
+            # Never consumes the first batches: it waits for an explicit urgent selection.
+            row = summary(
+                record,
+                reason=URGENT_SELECTION,
+                stage=step,
+                commercial_priority=(record.get("commercial") or {}).get("priority"),
+                closing_soon=True,
+            )
+            selectable.append(row)
+            urgent.append(row)
+            continue
+        if inventory_secop1:
             secop1.append(record)
             if soon:
                 urgent.append(summary(record, reason="secop1_inventario_pendiente"))
             continue
-        step, why = stage(record)
         if step is None:
             manual.append(summary(record, reason=why, attachable=why in ATTACHABLE_REASONS))
             if soon:
@@ -325,6 +339,13 @@ def build_plan(panel, now, scope="pending"):
             candidates.append((record, step))
             if soon:
                 urgent.append(summary(record, reason="en_esta_autorizacion"))
+
+    # Urgent ones are read strictly by the closest closing (no commercial reordering).
+    def closest(row):
+        return (row.get("deadline_at") or "9999", row["key"])
+
+    urgent.sort(key=closest)
+    selectable.sort(key=closest)
     capacity = max(0, AUTHORIZATION_CEILING - len(secop1))
     items = [
         summary(
@@ -341,28 +362,33 @@ def build_plan(panel, now, scope="pending"):
         summary(record, stage=step, reason="limite_de_seguridad_de_la_autorizacion")
         for record, step in candidates[capacity:]
     ]
+    # A technical lot holds processes of one run and one band, so a lot never mixes a close
+    # with a later closing; lots then follow the priority of their first process.
     lots = {}
     for record in secop1[:AUTHORIZATION_CEILING]:
-        lots.setdefault(source_run(record), []).append(record)
-    secop1_lots = []
-    for run, group in lots.items():
+        band = operational_priority(record, now)[0]
+        lots.setdefault((source_run(record), band), []).append(record)
+    chunks = []
+    for (run, _band), group in lots.items():
         for start in range(0, len(group), SECOP1_LOT):
-            chunk = group[start : start + SECOP1_LOT]
-            secop1_lots.append(
-                {
-                    "source_run": run,
-                    "constancias": [r["key"].removeprefix("secop1:") for r in chunk],
-                    "items": [
-                        summary(
-                            r,
-                            stage="inventario_secop1",
-                            commercial_priority=(r.get("commercial") or {}).get("priority"),
-                            closing_soon=closing_soon(r, now),
-                        )
-                        for r in chunk
-                    ],
-                }
-            )
+            chunks.append((run, group[start : start + SECOP1_LOT]))
+    chunks.sort(key=lambda chunk: operational_priority(chunk[1][0], now))
+    secop1_lots = [
+        {
+            "source_run": run,
+            "constancias": [r["key"].removeprefix("secop1:") for r in chunk],
+            "items": [
+                summary(
+                    r,
+                    stage="inventario_secop1",
+                    commercial_priority=(r.get("commercial") or {}).get("priority"),
+                    closing_soon=closing_soon(r, now),
+                )
+                for r in chunk
+            ],
+        }
+        for run, chunk in chunks
+    ]
     batches = max((i["batch"] for i in items), default=0)
     secop1_count = sum(len(lot["constancias"]) for lot in secop1_lots)
     inventory_groups = Counter(
@@ -378,8 +404,10 @@ def build_plan(panel, now, scope="pending"):
         "manual": manual,
         "excluded": excluded,
         "urgent": urgent,
+        "urgent_selectable": selectable,
         "counts": {
-            "pending_eligible": len(candidates) + len(manual) + len(secop1),
+            "pending_eligible": len(candidates) + len(manual) + len(secop1) + len(selectable),
+            "urgent_selectable": len(selectable),
             "automatic": len(candidates),
             "next_batch": len(items),
             "deferred": len(deferred),
@@ -438,11 +466,20 @@ def build_plan(panel, now, scope="pending"):
     plan["plan_sha256"] = digest(
         {
             "scope": scope,
+            "selected": sorted(selected or []) if scope == "urgent" else [],
             "items": [(i["key"], i["stage"], i.get("source_run"), i["batch"]) for i in items],
             "secop1": [(lot["source_run"], lot["constancias"]) for lot in secop1_lots],
         }
     )
     return plan
+
+
+def selected_keys(selected):
+    """Process keys chosen in the interface: strings only, bounded; never commands."""
+    if not isinstance(selected, list):
+        return []
+    keys = [k for k in selected if isinstance(k, str) and 0 < len(k) <= 64]
+    return sorted(set(keys))[:MAX_SELECTED_KEYS]
 
 
 def default_execute(argv, timeout):
@@ -486,15 +523,18 @@ class DocumentFlow:
 
     # ------------------------------------------------------------ plan and confirmation
 
-    def plan(self, scope="pending"):
+    def plan(self, scope="pending", selected=None):
         panel = panel_module.read_json(self.root / panel_module.PANEL_DIR / "panel.json", {})
-        return build_plan(panel or {"records": []}, self.now(), scope)
+        return build_plan(panel or {"records": []}, self.now(), scope, selected)
 
     def _busy(self):
         return self.active is not None or self._lock_path().exists()
 
-    def readiness(self, scope="pending"):
-        plan = self.plan(scope if scope in SCOPES else "pending")
+    def readiness(self, scope="pending", selected=None):
+        scope = scope if scope in SCOPES else "pending"
+        # An urgent plan covers only processes the operator selected expressly.
+        chosen = selected_keys(selected) if scope == "urgent" else None
+        plan = self.plan(scope, chosen)
         public = {
             **plan,
             "excluded": [e for e in plan["excluded"] if e["reason"] not in BULK_REASONS],
@@ -512,7 +552,7 @@ class DocumentFlow:
             token = secrets.token_urlsafe(18)
             with self.lock:
                 self.confirmations = {
-                    token: (self.clock.time(), plan["plan_sha256"], plan["scope"])
+                    token: (self.clock.time(), plan["plan_sha256"], plan["scope"], chosen)
                 }
             payload["confirmation_id"] = token
         return payload
@@ -522,7 +562,7 @@ class DocumentFlow:
             issued = self.confirmations.pop(str(confirmation_id or ""), None)
             if issued is None or self.clock.time() - issued[0] > CONFIRMATION_SECONDS:
                 return {"started": False, "reason": "confirmacion_invalida_o_vencida"}
-            plan = self.plan(issued[2])
+            plan = self.plan(issued[2], issued[3])
             if plan["plan_sha256"] != issued[1]:
                 return {"started": False, "reason": "el_plan_cambio_vuelva_a_revisarlo"}
             if self._busy():

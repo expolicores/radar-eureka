@@ -26,6 +26,7 @@ const reasonLabels: Record<string, string> = {
   pendiente_antiguo_oculto: "Pendiente antiguo oculto por la limpieza (reversible)",
   lectura_parcial_sin_mas_documentos: "Lectura parcial sin documentos adicionales",
   analisis_pendiente_sin_plan: "Rector descargado, análisis pendiente",
+  seleccion_manual_urgente: "Cierra en menos de 6 h: solo por selección urgente",
 };
 
 const checkTitles: Record<string, string> = {
@@ -105,9 +106,27 @@ function Attach({ item, onDone }: { item: FlowItem; onDone: () => void }) {
   );
 }
 
-function ItemRow({ item, onAttached }: { item: FlowItem; onAttached?: () => void }) {
+function ItemRow({
+  item,
+  onAttached,
+  selection,
+}: {
+  item: FlowItem;
+  onAttached?: () => void;
+  selection?: { checked: boolean; onToggle: () => void };
+}) {
   return (
     <li>
+      {selection && (
+        <>
+          <input
+            type="checkbox"
+            checked={selection.checked}
+            onChange={selection.onToggle}
+            aria-label={`Seleccionar ${item.key} para análisis urgente`}
+          />{" "}
+        </>
+      )}
       {item.closing_soon && (
         <>
           <Badge tone="critical">Cierra en menos de 6 h</Badge>{" "}
@@ -344,6 +363,7 @@ export function NacionalDocuments() {
   const client = useQueryClient();
   const [dialog, setDialog] = useState(false);
   const [scope, setScope] = useState<FlowScope>("run");
+  const [picked, setPicked] = useState<string[]>([]);
   const confirming = useRef(false);
   const status = useQuery({
     queryKey: ["nacional-documents"],
@@ -351,7 +371,10 @@ export function NacionalDocuments() {
     retry: false,
     refetchInterval: (query) => (query.state.data?.active ? 2000 : false),
   });
-  const readiness = useMutation({ mutationFn: nacionalApi.documentsReadiness });
+  const readiness = useMutation({
+    mutationFn: ({ scope, selected }: { scope: FlowScope; selected?: string[] }) =>
+      nacionalApi.documentsReadiness(scope, selected),
+  });
   const start = useMutation({
     mutationFn: nacionalApi.documentsStart,
     onSettled: () => {
@@ -380,13 +403,16 @@ export function NacionalDocuments() {
     previous.current = flowState;
   }, [client, flowState]);
 
-  const open = (chosen: FlowScope) => {
+  const open = (chosen: FlowScope, selected?: string[]) => {
     if (readiness.isPending || active) return;
     setScope(chosen);
+    if (chosen !== "urgent") setPicked([]);
     setDialog(true);
     start.reset();
-    readiness.mutate(chosen);
+    readiness.mutate({ scope: chosen, selected });
   };
+  const toggle = (key: string) =>
+    setPicked((keys) => (keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]));
   const offer =
     !run.data?.active &&
     lastRun?.intent === "full" &&
@@ -453,7 +479,9 @@ export function NacionalDocuments() {
               <h2>
                 {scope === "run"
                   ? "Analizar documentos de esta corrida"
-                  : "Analizar documentos pendientes"}
+                  : scope === "urgent"
+                    ? "Analizar urgentes seleccionados"
+                    : "Analizar documentos pendientes"}
               </h2>
               <p aria-label="Resumen de pendientes">
                 {plan.counts.pending_eligible} elegibles sin lectura documental
@@ -467,21 +495,49 @@ export function NacionalDocuments() {
                   ? ` · ${plan.counts.deferred} fuera del máximo de seguridad`
                   : ""}
               </p>
-              {!!plan.urgent?.length && (
+              {!!plan.urgent?.length && scope !== "urgent" && (
                 <div className="notice" role="alert" aria-label="Urgentes sin resolver">
                   <div>
                     <strong>
                       {plan.urgent.length} proceso(s) cierran en menos de 6 horas y aún no tienen
                       lectura documental.
                     </strong>{" "}
-                    Van primero; si no alcanzan a analizarse, revise el expediente de inmediato.
+                    No ocupan los lotes automáticos, que empiezan por los cierres con margen para
+                    ofertar. Si todavía puede presentar oferta, selecciónelos y analícelos aparte;
+                    si no, revise el expediente.
                     <ul>
                       {plan.urgent.map((item) => (
-                        <ItemRow key={item.key} item={item} />
+                        <ItemRow
+                          key={item.key}
+                          item={item}
+                          selection={
+                            item.reason === "seleccion_manual_urgente"
+                              ? {
+                                  checked: picked.includes(item.key),
+                                  onToggle: () => toggle(item.key),
+                                }
+                              : undefined
+                          }
+                        />
                       ))}
                     </ul>
+                    {!!plan.urgent_selectable?.length && (
+                      <button
+                        className="btn sm"
+                        disabled={!picked.length || readiness.isPending}
+                        onClick={() => open("urgent", picked)}
+                      >
+                        Analizar urgentes seleccionados ({picked.length})
+                      </button>
+                    )}
                   </div>
                 </div>
+              )}
+              {scope === "urgent" && (
+                <p role="status" aria-label="Análisis urgente">
+                  Solo los procesos seleccionados que cierran en menos de 6 horas; el plan general
+                  no cambia.
+                </p>
               )}
               <Authorized plan={plan} />
               {!!plan.secop1_lots?.length && (

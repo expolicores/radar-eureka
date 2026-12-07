@@ -275,7 +275,7 @@ export type FlowItem = {
 
 export type Secop1Lot = { source_run: string; constancias: string[]; items: FlowItem[] };
 
-export type FlowScope = "pending" | "run";
+export type FlowScope = "pending" | "run" | "urgent";
 
 export type FlowPlan = {
   scope?: FlowScope;
@@ -300,6 +300,9 @@ export type FlowPlan = {
   manual: FlowItem[];
   excluded: FlowItem[];
   urgent?: FlowItem[];
+  // Cierres en menos de 6 h: no entran en los lotes automáticos; se analizan solo si el
+  // operador los selecciona expresamente.
+  urgent_selectable?: FlowItem[];
   counts: {
     pending_eligible: number;
     automatic: number;
@@ -310,6 +313,7 @@ export type FlowPlan = {
     batches?: number;
     secop1_inventory?: number;
     urgent?: number;
+    urgent_selectable?: number;
     by_source?: Record<string, number>;
   };
   excluded_by_reason: Record<string, number>;
@@ -406,11 +410,12 @@ export const nacionalApi = {
   runStatus: () => call<RunStatus>("/run/status"),
   // Flujo documental: el servidor arma el plan; el navegador solo confirma el plan mostrado.
   documentsStatus: () => call<FlowStatus>("/documents/status"),
-  documentsReadiness: (scope: FlowScope = "pending") =>
+  // «urgent»: solo los procesos seleccionados (claves); el servidor valida y arma el plan.
+  documentsReadiness: (scope: FlowScope = "pending", selected?: string[]) =>
     call<FlowReadiness>("/documents/readiness", {
       method: "POST",
       headers: writeHeaders,
-      body: JSON.stringify({ scope }),
+      body: JSON.stringify(scope === "urgent" ? { scope, selected: selected ?? [] } : { scope }),
     }),
   documentsStart: (confirmationId: string) =>
     call<{ started: boolean; flow_id?: string }>("/documents/start", {

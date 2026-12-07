@@ -64,7 +64,7 @@ def test_the_authorization_ceiling_is_only_a_runaway_guard(monkeypatch):
     assert {d["reason"] for d in plan["deferred"]} == {"limite_de_seguridad_de_la_autorizacion"}
 
 
-def test_run_scope_excludes_reviewed_analysed_over_budget_and_closed_but_puts_urgent_first():
+def test_run_scope_excludes_reviewed_analysed_over_budget_and_closed_and_lists_urgent_apart():
     records = [
         new(1),
         new(2, human={**NO_HUMAN, "reviewed": True}),
@@ -76,12 +76,13 @@ def test_run_scope_excludes_reviewed_analysed_over_budget_and_closed_but_puts_ur
     plan = run_plan(records)
     excluded = {e["key"]: e["reason"] for e in plan["excluded"]}
 
-    # Closing within 6 h: never excluded silently, it goes first and is listed as urgent.
-    assert [i["key"] for i in plan["items"]] == ["CO1.NTC.5", "CO1.NTC.1"]
-    assert plan["items"][0]["closing_soon"] is True
+    # Closing within 6 h: never excluded silently, but outside the automatic batches; it is
+    # listed as urgent and only analysed if selected expressly.
+    assert [i["key"] for i in plan["items"]] == ["CO1.NTC.1"]
     assert [(u["key"], u["reason"]) for u in plan["urgent"]] == [
-        ("CO1.NTC.5", "en_esta_autorizacion")
+        ("CO1.NTC.5", "seleccion_manual_urgente")
     ]
+    assert plan["urgent"][0]["closing_soon"] is True
     assert plan["urgent"][0]["url"]
     assert excluded == {
         "CO1.NTC.2": "revision_humana_registrada",

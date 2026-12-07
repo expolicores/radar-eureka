@@ -395,7 +395,7 @@ it("a paused run explains the session step and that nothing is repeated", async 
   expect(screen.getByText(/Lotes completados: 1/)).toBeInTheDocument();
 });
 
-it("closings within six hours are listed first as urgent, with the public file", async () => {
+it("closings within six hours are listed apart as urgent, with the public file", async () => {
   const urgentPlan = {
     ...plan,
     urgent: [
@@ -428,6 +428,54 @@ it("closings within six hours are listed first as urgent, with the public file",
     "href",
     urgentPlan.urgent[0]!.url,
   );
+});
+
+it("urgent closings never take the automatic batches and are analysed only if selected", async () => {
+  const soon = {
+    key: "CO1.NTC.777",
+    entity_name: "MUNICIPIO URGENTE",
+    deadline_at: "2026-12-07T13:00:00-05:00",
+    reason: "seleccion_manual_urgente",
+    stage: "inventario",
+    closing_soon: true,
+  };
+  const general = { ...plan, urgent: [soon], urgent_selectable: [soon] };
+  const urgentOnly = { ...plan, scope: "urgent", items: [{ ...soon, batch: 1 }], urgent: [] };
+  const fetchMock = mockApi((path) => {
+    if (path === "/api/nacional/documents/status") return { body: { active: false, flow: null } };
+    if (path === "/api/nacional/documents/readiness") {
+      const calls = posts(fetchMock, "/documents/readiness").length;
+      return { body: { ...ready, plan: calls > 1 ? urgentOnly : general } };
+    }
+    return undefined;
+  });
+  renderWithProviders(<NacionalDocuments />);
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Analizar documentos pendientes" }),
+  );
+  const urgent = await screen.findByRole("alert", { name: "Urgentes sin resolver" });
+  expect(urgent).toHaveTextContent("No ocupan los lotes automáticos");
+  const analyse = screen.getByRole("button", { name: "Analizar urgentes seleccionados (0)" });
+  expect(analyse).toBeDisabled(); // nothing urgent is analysed without an explicit choice
+
+  await userEvent.click(
+    screen.getByRole("checkbox", { name: "Seleccionar CO1.NTC.777 para análisis urgente" }),
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Analizar urgentes seleccionados (1)" }),
+  );
+
+  expect(
+    await screen.findByRole("heading", { name: "Analizar urgentes seleccionados" }),
+  ).toBeInTheDocument();
+  const requests = posts(fetchMock, "/documents/readiness");
+  expect(await requests[0]![0].clone().json()).toEqual({ scope: "pending" });
+  expect(await requests[1]![0].clone().json()).toEqual({
+    scope: "urgent",
+    selected: ["CO1.NTC.777"],
+  });
+  expect(posts(fetchMock, "/documents/start")).toHaveLength(0);
 });
 
 it("an attachable process accepts the governing PDF and sends it raw, once", async () => {

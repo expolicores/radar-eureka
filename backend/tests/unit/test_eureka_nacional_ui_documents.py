@@ -90,12 +90,15 @@ def test_plan_applies_budget_reviews_evidence_deadline_and_source_rules():
     manual = {e["key"]: e["reason"] for e in plan["manual"]}
 
     assert [(i["key"], i["stage"]) for i in plan["items"]] == [
-        ("CO1.NTC.6", "inventario"),  # closes within 6 h: first, never excluded silently
-        ("CO1.NTC.2", "inventario"),  # urgent: closes within 48 h
+        ("CO1.NTC.2", "inventario"),  # 24–72 h: closest day first
         ("CO1.NTC.8", "rector"),
-        ("CO1.NTC.1", "inventario"),
+        ("CO1.NTC.1", "inventario"),  # exactly 72 h: 3–7 days
     ]
+    # Closes within 6 h: never in the automatic batches, never excluded silently.
     assert keys(plan["urgent"]) == ["CO1.NTC.6"]
+    assert keys(plan["urgent_selectable"]) == ["CO1.NTC.6"]
+    assert plan["urgent_selectable"][0]["reason"] == flows.URGENT_SELECTION
+    assert plan["counts"]["pending_eligible"] == 6
     assert excluded["CO1.NTC.3"] == "cuantia_igual_o_superior_al_limite"
     assert excluded["CO1.NTC.4"] == "revision_humana_registrada"
     assert "CO1.NTC.6" not in excluded
@@ -125,6 +128,7 @@ def test_twelve_eligible_are_authorized_together_in_two_technical_batches():
         "batches": 2,
         "secop1_inventory": 0,
         "urgent": 0,
+        "urgent_selectable": 0,
         "by_source": {"secop2": 12},
     }
 
@@ -149,11 +153,11 @@ def test_after_a_batch_the_four_deferred_lead_the_next_preview():
     assert plan["deferred"] == []
 
 
-def test_previously_deferred_go_before_new_processes_but_not_before_urgent_ones():
+def test_previously_deferred_go_before_equivalent_new_processes_but_not_before_closer_ones():
     deferred_old = [
         record(
             n,
-            hours=120,
+            hours=80,
             deferred_by_lot="lote_de_inventario:en01-old",
             first_seen_at="2026-11-26T09:00-05:00",
         )
